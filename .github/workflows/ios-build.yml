@@ -19,7 +19,7 @@ on:
 env:
   MACOS_VERSION: '14.0'
   SWIFT_VERSION: '6.0.3'
-  XCODE_VERSION: '15.0'
+  XCODE_VERSION: '16.4'
 
 jobs:
   build:
