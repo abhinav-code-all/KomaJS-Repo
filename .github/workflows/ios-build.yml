@@ -71,7 +71,7 @@ jobs:
         print(f"OK: {len(sources)} sources in repo.json, all extension files present.")
         PY
 
-  build-device:
+  build-ipa:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-15
@@ -85,10 +85,21 @@ jobs:
       with:
         xcode-version: ${{ env.XCODE_VERSION }}
 
-    - name: Build Release for iOS Device (unsigned)
+    - name: Install xtool
+      run: brew install xtool-org/tap/xtool
+
+    - name: Build unsigned KomaReader.ipa
       run: |
-        xcodebuild build \
-          -scheme KomaReader \
-          -configuration Release \
-          -destination 'generic/platform=iOS' \
-          CODE_SIGNING_ALLOWED=NO
+        xtool dev build -c release
+        rm -rf /tmp/koma_ipa
+        mkdir -p /tmp/koma_ipa/Payload
+        cp -r xtool/KomaReader.app /tmp/koma_ipa/Payload/
+        cd /tmp/koma_ipa && zip -qr "$GITHUB_WORKSPACE/KomaReader.ipa" Payload
+
+    - name: Upload KomaReader.ipa artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: KomaReader-IPA
+        path: KomaReader.ipa
+        if-no-files-found: error
+        retention-days: 30
