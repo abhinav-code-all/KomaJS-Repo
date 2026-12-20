@@ -110,4 +110,4 @@ jobs:
       with:
         name: KomaReader-Build
         path: .build/release/
-      retention-days: 30
+        retention-days: 30
