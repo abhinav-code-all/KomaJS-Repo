@@ -27,215 +27,12 @@ struct EnhancedFilterSheetView: View {
     var body: some View {
         NavigationStack {
             Form {
-                // Active Filter Chips
-                if hasActiveFilters {
-                    Section("Active Filters") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(selection.genres, id: \.self) { genre in
-                                    FilterChip(text: genre, icon: "book", color: .blue) {
-                                        selection.genres.removeAll { $0 == genre }
-                                    }
-                                }
-                                ForEach(selection.excludedGenres, id: \.self) { genre in
-                                    FilterChip(text: genre, icon: "minus.circle", color: .red) {
-                                        selection.excludedGenres.removeAll { $0 == genre }
-                                    }
-                                }
-                                ForEach(selection.themes, id: \.self) { theme in
-                                    FilterChip(text: theme, icon: "sparkles", color: .purple) {
-                                        selection.themes.removeAll { $0 == theme }
-                                    }
-                                }
-                                ForEach(selection.excludedThemes, id: \.self) { theme in
-                                    FilterChip(text: theme, icon: "minus.circle", color: .red) {
-                                        selection.excludedThemes.removeAll { $0 == theme }
-                                    }
-                                }
-                                ForEach(selection.types.filter { $0 != "All" }, id: \.self) { type in
-                                    let isExc = type.hasPrefix("Exclude:")
-                                    FilterChip(
-                                        text: isExc ? String(type.dropFirst("Exclude:".count)) : type,
-                                        icon: isExc ? "minus.circle" : "square.grid.2x2",
-                                        color: isExc ? .red : .green
-                                    ) {
-                                        selection.types.removeAll { $0 == type }
-                                        if selection.types.isEmpty { selection.types = ["All"] }
-                                    }
-                                }
-                                ForEach(viewModel.includedTags, id: \.self) { tag in
-                                    FilterChip(text: tag, icon: "tag.fill", color: .blue) {
-                                        viewModel.removeIncludedTag(tag)
-                                    }
-                                }
-                                ForEach(viewModel.excludedTags, id: \.self) { tag in
-                                    FilterChip(text: tag, icon: "minus.circle.fill", color: .red) {
-                                        viewModel.removeExcludedTag(tag)
-                                    }
-                                }
-                                ForEach(viewModel.includedArtists, id: \.self) { artist in
-                                    FilterChip(text: artist, icon: "person.fill", color: .orange) {
-                                        viewModel.removeIncludedArtist(artist)
-                                    }
-                                }
-                                ForEach(viewModel.includedGroups, id: \.self) { group in
-                                    FilterChip(text: group, icon: "person.2.fill", color: .teal) {
-                                        viewModel.removeIncludedGroup(group)
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                }
-
-                // Categories (NSFW doujinshi sources focus on Tags/Artist/Group without SFW Genre/Theme clutter)
-                Section(schema.isDoujinshiSource ? "Tags, Artist & Group" : "Categories & Metadata") {
-                    if !schema.isDoujinshiSource {
-                        Button {
-                            showingGenrePicker = true
-                        } label: {
-                            LabeledContent {
-                                Text(summaryText(inc: selection.genres.count, exc: selection.excludedGenres.count))
-                                    .foregroundStyle(.secondary)
-                            } label: {
-                                Label("Genres", systemImage: "book")
-                            }
-                        }
-                        .foregroundStyle(.primary)
-
-                        Button {
-                            showingThemePicker = true
-                        } label: {
-                            LabeledContent {
-                                Text(summaryText(inc: selection.themes.count, exc: selection.excludedThemes.count))
-                                    .foregroundStyle(.secondary)
-                            } label: {
-                                Label("Themes", systemImage: "sparkles")
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                    }
-
-                    Button {
-                        showingTagPicker = true
-                    } label: {
-                        LabeledContent {
-                            Text(viewModel.tagSummary)
-                                .foregroundStyle(.secondary)
-                        } label: {
-                            Label("Tags (Include / Exclude)", systemImage: "tag")
-                        }
-                    }
-                    .foregroundStyle(.primary)
-
-                    Button {
-                        showingArtistPicker = true
-                    } label: {
-                        LabeledContent {
-                            Text(selection.artist.trimmingCharacters(in: .whitespaces).isEmpty ? "Any" : selection.artist)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        } label: {
-                            Label("Artist", systemImage: "person")
-                        }
-                    }
-                    .foregroundStyle(.primary)
-
-                    Button {
-                        showingGroupPicker = true
-                    } label: {
-                        LabeledContent {
-                            Text(selection.group.trimmingCharacters(in: .whitespaces).isEmpty ? "Any" : selection.group)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        } label: {
-                            Label("Group / Circle", systemImage: "person.2")
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                }
-
-                // Type (multi-select Include / Exclude)
-                Section("Type") {
-                    let availableTypes = schema.types ?? ExtensionFilterSchema.defaultTypes
-                    if availableTypes.count > 1 {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(availableTypes, id: \.self) { typeName in
-                                    TypeSelectionButton(
-                                        text: typeName,
-                                        isSelected: selection.types.contains(typeName),
-                                        isExcluded: selection.types.contains("Exclude:\(typeName)"),
-                                        action: {
-                                            handleTypeSelection(typeName)
-                                        }
-                                    )
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        Text("Tap to include, tap again to exclude.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("All Types")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                // Sort & Popular Window
-                Section("Sort & Ranking") {
-                    Picker("Sort", selection: $selection.sort) {
-                        ForEach(schema.sorts ?? ["Popular", "Latest", "Top Rated", "A-Z"], id: \.self) { sort in
-                            Text(sort).tag(sort)
-                        }
-                    }
-                    .pickerStyle(.menu)
-
-                    if selection.sort == "Popular" {
-                        let windows = schema.popularWindows ?? ExtensionFilterSchema.defaultPopularWindows
-                        Picker("Popular Window", selection: $selection.popularWindow) {
-                            ForEach(windows, id: \.self) { win in
-                                Text(win).tag(win)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                }
-
-                // Language & Status
-                Section("Language & Status") {
-                    Picker("Language", selection: $selection.language) {
-                        ForEach(schema.languages ?? ExtensionFilterSchema.defaultLanguages, id: \.self) { lang in
-                            Text(lang).tag(lang)
-                        }
-                    }
-                    .pickerStyle(.menu)
-
-                    Picker("Status", selection: $selection.status) {
-                        ForEach(schema.statuses ?? ["Any", "Ongoing", "Completed", "Hiatus"], id: \.self) { status in
-                            Text(status).tag(status)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-
-                // Length constraints
-                Section("Minimum Length") {
-                    Stepper(
-                        "Min Chapters: \(selection.minChapters == 0 ? "Any" : "\(selection.minChapters)")",
-                        value: $selection.minChapters,
-                        in: 0...500,
-                        step: 5
-                    )
-                    Stepper(
-                        "Min Pages: \(selection.minPages == 0 ? "Any" : "\(selection.minPages)")",
-                        value: $selection.minPages,
-                        in: 0...500,
-                        step: 10
-                    )
-                }
+                activeChipsSection
+                categoriesSection
+                typeSection
+                sortSection
+                languageStatusSection
+                lengthSection
             }
             .navigationTitle("Advanced Search")
             .navigationBarTitleDisplayMode(.inline)
@@ -274,7 +71,7 @@ struct EnhancedFilterSheetView: View {
                 )
             }
             .sheet(isPresented: $showingTagPicker) {
-                let mergedTags = schema.isDoujinshiSource
+                let mergedTags: [String] = schema.isDoujinshiSource
                     ? Array(Set((schema.tags ?? []) + (schema.genres ?? []))).sorted()
                     : Array(Set((schema.tags ?? []) + (schema.genres ?? ExtensionFilterSchema.defaultGenres) + (schema.themes ?? []))).sorted()
                 TagPickerView(
@@ -306,6 +103,223 @@ struct EnhancedFilterSheetView: View {
                     excludedTags: .constant([])
                 )
             }
+        }
+    }
+
+    @ViewBuilder
+    private var activeChipsSection: some View {
+        if hasActiveFilters {
+            Section("Active Filters") {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(selection.genres, id: \.self) { genre in
+                            FilterChip(text: genre, icon: "book", color: .blue) {
+                                selection.genres.removeAll { $0 == genre }
+                            }
+                        }
+                        ForEach(selection.excludedGenres, id: \.self) { genre in
+                            FilterChip(text: genre, icon: "minus.circle", color: .red) {
+                                selection.excludedGenres.removeAll { $0 == genre }
+                            }
+                        }
+                        ForEach(selection.themes, id: \.self) { theme in
+                            FilterChip(text: theme, icon: "sparkles", color: .purple) {
+                                selection.themes.removeAll { $0 == theme }
+                            }
+                        }
+                        ForEach(selection.excludedThemes, id: \.self) { theme in
+                            FilterChip(text: theme, icon: "minus.circle", color: .red) {
+                                selection.excludedThemes.removeAll { $0 == theme }
+                            }
+                        }
+                        ForEach(selection.types.filter { $0 != "All" }, id: \.self) { type in
+                            let isExc = type.hasPrefix("Exclude:")
+                            FilterChip(
+                                text: isExc ? String(type.dropFirst("Exclude:".count)) : type,
+                                icon: isExc ? "minus.circle" : "square.grid.2x2",
+                                color: isExc ? .red : .green
+                            ) {
+                                selection.types.removeAll { $0 == type }
+                                if selection.types.isEmpty { selection.types = ["All"] }
+                            }
+                        }
+                        ForEach(viewModel.includedTags, id: \.self) { tag in
+                            FilterChip(text: tag, icon: "tag.fill", color: .blue) {
+                                viewModel.removeIncludedTag(tag)
+                            }
+                        }
+                        ForEach(viewModel.excludedTags, id: \.self) { tag in
+                            FilterChip(text: tag, icon: "minus.circle.fill", color: .red) {
+                                viewModel.removeExcludedTag(tag)
+                            }
+                        }
+                        ForEach(viewModel.includedArtists, id: \.self) { artist in
+                            FilterChip(text: artist, icon: "person.fill", color: .orange) {
+                                viewModel.removeIncludedArtist(artist)
+                            }
+                        }
+                        ForEach(viewModel.includedGroups, id: \.self) { group in
+                            FilterChip(text: group, icon: "person.2.fill", color: .teal) {
+                                viewModel.removeIncludedGroup(group)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private var categoriesSection: some View {
+        Section(schema.isDoujinshiSource ? "Tags, Artist & Group" : "Categories & Metadata") {
+            if !schema.isDoujinshiSource {
+                Button {
+                    showingGenrePicker = true
+                } label: {
+                    LabeledContent {
+                        Text(summaryText(inc: selection.genres.count, exc: selection.excludedGenres.count))
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        Label("Genres", systemImage: "book")
+                    }
+                }
+                .foregroundStyle(.primary)
+
+                Button {
+                    showingThemePicker = true
+                } label: {
+                    LabeledContent {
+                        Text(summaryText(inc: selection.themes.count, exc: selection.excludedThemes.count))
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        Label("Themes", systemImage: "sparkles")
+                    }
+                }
+                .foregroundStyle(.primary)
+            }
+
+            Button {
+                showingTagPicker = true
+            } label: {
+                LabeledContent {
+                    Text(viewModel.tagSummary)
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Label("Tags (Include / Exclude)", systemImage: "tag")
+                }
+            }
+            .foregroundStyle(.primary)
+
+            Button {
+                showingArtistPicker = true
+            } label: {
+                LabeledContent {
+                    Text(selection.artist.trimmingCharacters(in: .whitespaces).isEmpty ? "Any" : selection.artist)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } label: {
+                    Label("Artist", systemImage: "person")
+                }
+            }
+            .foregroundStyle(.primary)
+
+            Button {
+                showingGroupPicker = true
+            } label: {
+                LabeledContent {
+                    Text(selection.group.trimmingCharacters(in: .whitespaces).isEmpty ? "Any" : selection.group)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } label: {
+                    Label("Group / Circle", systemImage: "person.2")
+                }
+            }
+            .foregroundStyle(.primary)
+        }
+    }
+
+    private var typeSection: some View {
+        Section("Type") {
+            let availableTypes = schema.types ?? ExtensionFilterSchema.defaultTypes
+            if availableTypes.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(availableTypes, id: \.self) { typeName in
+                            TypeSelectionButton(
+                                text: typeName,
+                                isSelected: selection.types.contains(typeName),
+                                isExcluded: selection.types.contains("Exclude:\(typeName)"),
+                                action: {
+                                    handleTypeSelection(typeName)
+                                }
+                            )
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Text("Tap to include, tap again to exclude.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("All Types")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var sortSection: some View {
+        Section("Sort & Ranking") {
+            Picker("Sort", selection: $selection.sort) {
+                ForEach(schema.sorts ?? ["Popular", "Latest", "Top Rated", "A-Z"], id: \.self) { sort in
+                    Text(sort).tag(sort)
+                }
+            }
+            .pickerStyle(.menu)
+
+            if selection.sort == "Popular" {
+                let windows = schema.popularWindows ?? ExtensionFilterSchema.defaultPopularWindows
+                Picker("Popular Window", selection: $selection.popularWindow) {
+                    ForEach(windows, id: \.self) { win in
+                        Text(win).tag(win)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+        }
+    }
+
+    private var languageStatusSection: some View {
+        Section("Language & Status") {
+            Picker("Language", selection: $selection.language) {
+                ForEach(schema.languages ?? ExtensionFilterSchema.defaultLanguages, id: \.self) { lang in
+                    Text(lang).tag(lang)
+                }
+            }
+            .pickerStyle(.menu)
+
+            Picker("Status", selection: $selection.status) {
+                ForEach(schema.statuses ?? ["Any", "Ongoing", "Completed", "Hiatus"], id: \.self) { status in
+                    Text(status).tag(status)
+                }
+            }
+            .pickerStyle(.menu)
+        }
+    }
+
+    private var lengthSection: some View {
+        Section("Minimum Length") {
+            Stepper(
+                "Min Chapters: \(selection.minChapters == 0 ? "Any" : "\(selection.minChapters)")",
+                value: $selection.minChapters,
+                in: 0...500,
+                step: 5
+            )
+            Stepper(
+                "Min Pages: \(selection.minPages == 0 ? "Any" : "\(selection.minPages)")",
+                value: $selection.minPages,
+                in: 0...500,
+                step: 10
+            )
         }
     }
 
