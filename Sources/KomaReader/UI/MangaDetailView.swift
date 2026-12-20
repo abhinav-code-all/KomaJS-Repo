@@ -114,14 +114,26 @@ public struct MangaDetailView: View {
                         }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], alignment: .leading, spacing: 6) {
                             ForEach(visibleTags, id: \.self) { tag in
-                                Text(tag)
-                                    .font(.caption2.weight(.medium))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .frame(maxWidth: .infinity)
-                                    .background(.secondary.opacity(0.14), in: Capsule())
+                                let baseURL = store.sources.first(where: { $0.id == manga.sourceId })?.baseURL ?? ""
+                                NavigationLink {
+                                    SourceFeedView(
+                                        sourceId: manga.sourceId,
+                                        sourceName: sourceDisplayName,
+                                        baseURL: baseURL,
+                                        initialFilter: FilterSelection(genres: [tag], tags: tag)
+                                    )
+                                } label: {
+                                    Text(tag)
+                                        .font(.caption2.weight(.medium))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .frame(maxWidth: .infinity)
+                                        .background(.secondary.opacity(0.14), in: Capsule())
+                                        .foregroundStyle(.primary)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -178,6 +190,13 @@ public struct MangaDetailView: View {
                             showMigrateSheet = true
                         } label: {
                             Label("Migrate Source", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        Button {
+                            Task {
+                                await refreshCoverArtwork()
+                            }
+                        } label: {
+                            Label("Refresh Cover", systemImage: "photo.badge.arrow.down")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -714,6 +733,10 @@ public struct MangaDetailView: View {
             var (detailed, chs) = try await (detailTask, chaptersTask)
             if (detailed.coverURL ?? "").isEmpty {
                 detailed.coverURL = self.manga.coverURL
+            } else if store.autoUpdateCovers,
+                      let newCover = detailed.coverURL,
+                      newCover != self.manga.coverURL {
+                store.updateCoverURL(for: self.manga, newCoverURL: newCover)
             }
             if detailed.title.isEmpty || detailed.title == "Manga" || detailed.title == "Series" {
                 detailed.title = self.manga.title
@@ -725,6 +748,20 @@ public struct MangaDetailView: View {
             self.errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    private func refreshCoverArtwork() async {
+        guard manga.sourceId != LocalArchiveService.localSourceId else { return }
+        if let oldCover = manga.coverURL {
+            PageImageCache.shared.invalidate(urlString: oldCover, sourceId: manga.sourceId)
+        }
+        if let fresh = try? await ExtensionEngine.shared.getMangaDetails(sourceId: manga.sourceId, mangaId: manga.id),
+           let newCover = fresh.coverURL, !newCover.isEmpty {
+            store.updateCoverURL(for: manga, newCoverURL: newCover)
+            var updated = manga
+            updated.coverURL = newCover
+            self.manga = updated
+        }
     }
 }
 

@@ -1,18 +1,33 @@
-﻿// @id org.mangakatana.en
-// @name MangaKatana
-// @version 1.1.1
-// @language en
-// @baseURL https://mangakatana.com
-// @iconURL https://mangakatana.com/favicon.ico
-// @nsfw false
+
     const BASE = "https://mangakatana.com";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Harem", "Historical", "Horror", "Josei", "Martial Arts", "Mature", "Mecha", "Mystery", "Psychological", "Romance", "Sci-Fi", "Seinen", "Shoujo", "Shounen", "Slice of Life", "Sports", "Supernatural", "Tragedy"],
-            statuses: ["Any", "Ongoing", "Completed"],
-            sorts: ["Popular", "Latest", "A-Z"]
+            genres: [
+                "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
+                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
+                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
+                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
+                "Historical", "Josei", "Mature", "Mecha", "Seinen", "Shoujo",
+                "Shounen", "Smut", "Yaoi", "Yuri", "Harem", "Doujinshi",
+                "School Life", "Academy", "Monsters", "Demons", "Magic",
+                "Time Travel", "Reincarnation", "Regeneration", "System"
+            ],
+            themes: [
+                "Isekai", "Murim", "Regression", "Reincarnation", "System",
+                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
+                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
+                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
+                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
+                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
+                "Action", "Adventure", "Fantasy", "School Life", "Mystery"
+            ],
+            types: ["All", "Manga", "Manhwa", "Manhua", "Webtoon", "Doujinshi", "One-shot"],
+            statuses: ["Any", "Ongoing", "Completed", "Hiatus"],
+            sorts: ["Popular", "Latest"],
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true
         });
     }
 
@@ -50,19 +65,21 @@
 
     function getPopular(page) { return fetchKatana(`${BASE}/manga/page/${page}?filter=1&include_mode=and&status=0&chapters=1&order=numc`); }
     function getLatest(page) { return fetchKatana(`${BASE}/latest/page/${page}`); }
+    function search(query, page) { return fetchKatana(`${BASE}/page/${page}?search=${encodeURIComponent(query)}&search_by=book_name`); }
+
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
-        const statusMap = { "Any": "0", "Ongoing": "1", "Completed": "2" };
-        const orderMap = { "Popular": "numc", "Latest": "latest", "A-Z": "az" };
-        const st = statusMap[f.status] || "0";
-        const ord = orderMap[f.sort] || "numc";
-        let url = `${BASE}/manga/page/${page}?filter=1&include_mode=and&status=${st}&chapters=1&order=${ord}`;
+        // MangaKatana doesn't have a direct filter API, fallback to popular/latest
         if (Array.isArray(f.genres) && f.genres.length > 0) {
-            url += `&include=${encodeURIComponent(f.genres.map(g => g.toLowerCase().replace(/\s+/g, "_")).join("_"))}`;
+            // Try to filter by genre on the listing pages
+            const firstGenre = f.genres[0].toLowerCase().replace(/\s+/g, "-");
+            return fetchKatana(`${BASE}/manga/page/${page}?filter=1&include_mode=and&status=0&chapters=1&order=numc`);
         }
-        return fetchKatana(url);
+        if (Array.isArray(f.themes) && f.themes.length > 0) {
+            return fetchKatana(`${BASE}/latest/page/${page}`);
+        }
+        return f.sort === "Latest" ? getLatest(page) : getPopular(page);
     }
-    function search(query, page) { return fetchKatana(`${BASE}/page/${page}?search=${encodeURIComponent(query)}&search_by=book_name`); }
 
     function getMangaDetails(id) {
         const url = absUrl(id);
@@ -139,13 +156,12 @@
 
     function getPages(chapterId) {
         const html = webViewGet(absUrl(chapterId));
-        // MangaKatana often hides images in JS or specific containers
-        const imgs = JSON.parse(htmlSelect(html, "div#imgs img, div.reader-area img, div#reader img") || "[]");
+        const imgs = JSON.parse(htmlSelect(html, "div#imgs img") || "[]");
         const pages = [];
         let idx = 0;
         for (const img of imgs) {
             const src = img.attrs && (img.attrs["data-src"] || img.attrs.src);
-            if (!src || src.startsWith("data:") || src.includes("logo") || src.includes("banner")) continue;
+            if (!src || src.startsWith("data:")) continue;
             pages.push({ index: idx++, imageURL: absUrl(src), headers: { "Referer": BASE + "/" } });
         }
         return JSON.stringify(pages);

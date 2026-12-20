@@ -28,6 +28,15 @@ public final class PageImageCache {
         self.session = URLSession(configuration: config)
     }
 
+    /// Removes a specific cached image from both memory and disk (used when cover artwork updates).
+    public func invalidate(urlString: String?, sourceId: String? = nil) {
+        guard let urlString, !urlString.isEmpty else { return }
+        let cacheKey = "\(sourceId ?? "any")::\(urlString)"
+        memoryCache.removeObject(forKey: cacheKey as NSString)
+        let diskFile = diskURL(for: cacheKey)
+        try? FileManager.default.removeItem(at: diskFile)
+    }
+
     /// Loads a cover or general remote image with automatic source headers (`Referer`, `Origin`, `User-Agent`, Suwayomi auth).
     public func loadImage(urlString: String?, sourceId: String? = nil, headers: [String: String]? = nil) async -> UIImage? {
         guard let urlString, !urlString.isEmpty else { return nil }

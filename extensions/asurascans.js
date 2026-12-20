@@ -21,7 +21,7 @@
                 "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
                 "Action", "Adventure", "Fantasy"
             ],
-            types: ["All", "Ongoing", "Completed", "Hiatus"],
+            types: ["All", "Manhwa", "Manga", "Manhua", "Comic"],
             statuses: ["Any", "Ongoing", "Completed", "Hiatus"],
             sorts: ["Popular", "Latest", "Top Rated", "A-Z"],
             supportsExcludeTags: true,

@@ -1,18 +1,30 @@
-﻿// @id org.mangabuddy.en
-// @name MangaBuddy
-// @version 1.0.0
-// @language en
-// @baseURL https://mangabuddy.com
-// @iconURL https://mangabuddy.com/favicon.ico
-// @nsfw false
+
     const BASE = "https://mangabuddy.com";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural", "Ecchi", "Harem"],
+            genres: [
+                "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
+                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
+                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
+                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
+                "Harem", "Yaoi", "Yuri", "Historical", "Josei", "Mature",
+                "Mecha", "Seinen", "Shoujo", "Shounen", "Smut", "Doujinshi"
+            ],
+            themes: [
+                "Isekai", "Murim", "Regression", "Reincarnation", "System",
+                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
+                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
+                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
+                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
+                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
+                "Action", "Adventure", "Fantasy"
+            ],
             statuses: ["Any", "Ongoing", "Completed"],
-            sorts: ["Popular", "Latest", "Top Rated"]
+            sorts: ["Popular", "Latest", "Top Rated"],
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true
         });
     }
 
@@ -24,6 +36,24 @@
 
     function parseCards(html) {
         if (!html) return "[]";
+        // Handle JSON responses from /api/manga/* endpoints first
+        const trimmed = html.trim();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            try {
+                const parsed = JSON.parse(trimmed);
+                const rawList = Array.isArray(parsed) ? parsed : (parsed.data || parsed.items || parsed.results || (parsed.result && parsed.result.items) || []);
+                if (Array.isArray(rawList) && rawList.length > 0) {
+                    return JSON.stringify(rawList.map(m => {
+                        const slug = m.hash_id || m.slug || m.id || "";
+                        const title = (m.title || m.name || "").trim();
+                        const cover = m.poster || m.cover || m.cover_url || (m.poster && (m.poster.large || m.poster.medium || m.poster.small)) || null;
+                        const coverURL = typeof cover === "string" ? absUrl(cover) : (cover && (cover.large || cover.medium || cover.small) ? absUrl(cover.large || cover.medium || cover.small) : null);
+                        if (!slug || !title) return null;
+                        return { id: String(slug).startsWith("http") ? slug : `${BASE}/title/${slug}`, title: title, coverURL: coverURL, status: m.status || null };
+                    }).filter(Boolean));
+                }
+            } catch (e) {}
+        }
         const items = [];
         const seen = {};
         const blocked = ["/auth/", "/genres/", "/popular", "/latest", "/search", "/history", "/bookmark", "/home", "/top-", "/status/"];
@@ -72,14 +102,30 @@
         return parsed;
     }
 
-    function getPopular(page) { return fetchAndParse(`${BASE}/popular?page=${page}`); }
-    function getLatest(page) { return fetchAndParse(`${BASE}/latest?page=${page}`); }
+    function getPopular(page) {
+        const main = fetchAndParse(`${BASE}/status/all?sort=views&page=${page}`);
+        if (main !== "[]") return main;
+        const top = fetchAndParse(`${BASE}/top/week?page=${page}`);
+        if (top !== "[]") return top;
+        return fetchAndParse(`${BASE}/popular?page=${page}`);
+    }
+    function getLatest(page) {
+        const main = fetchAndParse(`${BASE}/status/all?sort=updated_at&page=${page}`);
+        if (main !== "[]") return main;
+        const alt = fetchAndParse(`${BASE}/latest-updates?page=${page}`);
+        if (alt !== "[]") return alt;
+        return fetchAndParse(`${BASE}/latest?page=${page}`);
+    }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
         if (Array.isArray(f.genres) && f.genres.length > 0) {
             const slug = f.genres[0].toLowerCase().replace(/\s+/g, "-");
             return fetchAndParse(`${BASE}/genres/${slug}?page=${page}`);
+        }
+        if (Array.isArray(f.themes) && f.themes.length > 0) {
+            const themeSlug = f.themes[0].toLowerCase().replace(/\s+/g, "-");
+            return fetchAndParse(`${BASE}/themes/${themeSlug}?page=${page}`);
         }
         return f.sort === "Latest" ? getLatest(page) : getPopular(page);
     }
@@ -111,22 +157,42 @@
     }
 
     function getChapters(mangaId) {
-        const html = httpGet(absUrl(mangaId), HEADERS);
-        const links = JSON.parse(htmlSelect(html, "ul#chapter-list a, div.chapter-list a") || "[]");
+        const url = absUrl(mangaId);
+        const slug = url.replace(BASE, "").replace(/^\/+|\/+$/g, "").split("/")[0];
+        let html = "";
+        if (slug) {
+            // MangaBuddy loads chapters dynamically from this endpoint
+            html = httpGet(`${BASE}/api/manga/${slug}/chapters?source=detail`, HEADERS);
+        }
+        let rows = JSON.parse(htmlSelect(html, "li, a[href*='/chapter']") || "[]");
+        if (rows.length === 0) {
+            html = httpGet(url, HEADERS);
+            rows = JSON.parse(htmlSelect(html, "ul#chapter-list li, div.chapter-list li, ul#chapter-list a, div.chapter-list a") || "[]");
+        }
+        if (rows.length === 0) {
+            html = webViewGet(url);
+            rows = JSON.parse(htmlSelect(html, "ul#chapter-list li, div.chapter-list li, ul#chapter-list a, div.chapter-list a") || "[]");
+        }
+        const seen = {};
         const chapters = [];
-        for (const el of links) {
-            const href = absUrl(el.attrs && el.attrs.href);
-            if (!href) continue;
-            const title = (el.text || "").trim() || "Chapter";
-            const m = title.match(/(\d+(?:\.\d+)?)/);
+        for (const el of rows) {
+            const links = (el.attrs && el.attrs.href) ? [el] : JSON.parse(htmlSelect(el.html, "a") || "[]");
+            if (links.length === 0) continue;
+            const href = absUrl(links[0].attrs && links[0].attrs.href);
+            if (!href || seen[href] || !href.includes("chapter")) continue;
+            seen[href] = true;
+            const title = (links[0].text || "").trim() || "Chapter";
+            const m = title.match(/(\d+(?:\.\d+)?)/) || href.match(/chapter[\/-](\d+(?:\.\d+)?)/i);
+            const times = JSON.parse(htmlSelect(el.html, "time, span.chapter-update, span.time") || "[]");
             chapters.push({
                 id: href,
                 title: title,
                 chapterNumber: m ? parseFloat(m[1]) : 0,
                 scanlator: "MangaBuddy",
-                uploadedAt: null
+                uploadedAt: times.length > 0 ? (times[0].text || "").trim() : null
             });
         }
+        chapters.sort((a, b) => b.chapterNumber - a.chapterNumber);
         return JSON.stringify(chapters);
     }
 

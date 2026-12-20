@@ -495,6 +495,18 @@ public struct SourceFeedView: View {
     public let sourceId: String
     public let sourceName: String
     public let baseURL: String
+    public let initialFilter: FilterSelection?
+
+    public init(sourceId: String, sourceName: String, baseURL: String, initialFilter: FilterSelection? = nil) {
+        self.sourceId = sourceId
+        self.sourceName = sourceName
+        self.baseURL = baseURL
+        self.initialFilter = initialFilter
+        if let initialFilter, !initialFilter.isDefault {
+            self._filterSelection = State(initialValue: initialFilter)
+            self._feedMode = State(initialValue: .filtered)
+        }
+    }
 
     @State private var results: [Manga] = []
     @State private var feedMode: FeedMode = .popular
@@ -579,6 +591,9 @@ public struct SourceFeedView: View {
                         Button("Clear") {
                             filterSelection = FilterSelection()
                             feedMode = .popular
+                            currentPage = 1
+                            hasMorePages = true
+                            feedCache.reset()
                             feedState.reset()
                             Task { await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
                         }
@@ -632,6 +647,10 @@ public struct SourceFeedView: View {
                             Button("Clear Filters") {
                                 filterSelection = FilterSelection()
                                 feedMode = .popular
+                                currentPage = 1
+                                hasMorePages = true
+                                feedCache.reset()
+                                feedState.reset()
                                 Task { await loadManga(isSearch: false) }
                             }
                             .buttonStyle(.bordered)
@@ -740,8 +759,14 @@ public struct SourceFeedView: View {
             feedState.reset()
         }
         .onChange(of: filterSelection.hashValue) { _, _ in
-            // Reset when filters change
+            // Reset cache & pagination immediately when any filter is added, removed, or cleared
+            currentPage = 1
+            hasMorePages = true
+            feedCache.reset()
             feedState.reset()
+            if filterSelection.isDefault && feedMode == .filtered {
+                feedMode = .popular
+            }
             Task { await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
         }
         .sheet(isPresented: $showFilterSheet) {

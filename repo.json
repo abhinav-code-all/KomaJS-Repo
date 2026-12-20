@@ -23,7 +23,7 @@
     {
       "id": "org.asurascans.en",
       "name": "Asura Scans",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "language": "en",
       "baseURL": "https://asurascans.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/asurascans.js",
@@ -39,7 +39,7 @@
     {
       "id": "org.mangapill.en",
       "name": "MangaPill",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "language": "en",
       "baseURL": "https://mangapill.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangapill.js",
@@ -55,7 +55,7 @@
     {
       "id": "org.mangabuddy.en",
       "name": "MangaBuddy",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "language": "en",
       "baseURL": "https://mangabuddy.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangabuddy.js",
@@ -87,7 +87,7 @@
     {
       "id": "org.mangakakalot.en",
       "name": "MangaKakalot",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "language": "en",
       "baseURL": "https://www.mangakakalot.gg",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangakakalot.js",
@@ -103,7 +103,7 @@
     {
       "id": "org.comix.en",
       "name": "Comix",
-      "version": "2.1.1",
+      "version": "2.2.0",
       "language": "en",
       "baseURL": "https://comix.li",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/comix.js",
@@ -119,7 +119,7 @@
     {
       "id": "org.mangakatana.en",
       "name": "MangaKatana",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "language": "en",
       "baseURL": "https://mangakatana.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangakatana.js",
@@ -294,7 +294,7 @@
     {
       "id": "org.nhentai.en",
       "name": "NHentai",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "language": "en",
       "baseURL": "https://nhentai.net",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/nhentai.js",
@@ -310,7 +310,7 @@
     {
       "id": "org.hentai2read.en",
       "name": "Hentai2Read",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "language": "en",
       "baseURL": "https://hentai2read.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hentai2read.js",
@@ -326,7 +326,7 @@
     {
       "id": "org.hentairead.en",
       "name": "HentaiRead",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "language": "en",
       "baseURL": "https://hentairead.io",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hentairead.js",

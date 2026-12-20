@@ -1,23 +1,42 @@
-﻿// @id org.nhentai.en
-// @name NHentai
-// @version 1.2.0
-// @language en
-// @baseURL https://nhentai.net
-// @iconURL https://nhentai.net/favicon.ico
-// @nsfw true
+
     const BASE = "https://nhentai.net";
     const API = "https://nhentai.net/api/v2";
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Big Breasts", "Sole Female", "Sole Male", "Full Color", "Uncensored", "Milf", "Stockings", "Nakadashi", "Schoolgirl Uniform", "Anal", "Blowjob", "Ahegao", "Netorare", "Yuri", "Yaoi", "Incest", "Mind Break", "Paizuri", "Femdom", "Bondage"],
-            themes: ["Isekai", "Fantasy", "Monster Girl", "Demon", "Elf", "Academy", "Office Workers", "Time Stop", "Cosplay", "Maid"],
+            genres: [
+                "Big Breasts", "Sole Female", "Sole Male", "Full Color", "Uncensored", "Milf",
+                "Stockings", "Nakadashi", "Schoolgirl Uniform", "Anal", "Blowjob", "Ahegao",
+                "Netorare", "Yuri", "Yaoi", "Incest", "Mind Break", "Paizuri", "Femdom",
+                "Bondage", "Paizuri", "Creampies", "Squirting", "Orgasm", "Vaginal", "Anal",
+                "Oral", "Manual", "Futomari", "Tentacles", "Gape", "Gore", "Violence",
+                "Horror", "Comedy", "Sadistic", "Masochistic", "Group", "Shotacon", "Lolicon",
+                "Tsundere", "Yandere", "Blonde", "Redhead", "Blue Eyes", "Black Hair",
+                "Green Eyes", "Long Hair", "Short Hair", "Horns", "Tail", "Wings", "Furry",
+                "Monster", "Alien", "Robot", "Cyborg", "Demon", "Angel", "Succubus",
+                "Vampire", "Witch", "Nekodama", "Blood", "Scar", "Tattoo", "Piercing",
+                "Barefoot", "Bandages", "Boots", "Gloves", "Handcuffs", "Chains", "Rope"
+            ],
+            themes: [
+                "Isekai", "Fantasy", "Monster Girl", "Demon", "Elf", "Academy", "Office Workers",
+                "Time Stop", "Time Travel", "Time Loop", "Reincarnation", "Regression",
+                "Alternate World", "Parallel World", "Game World", "VR", "Virtual Reality",
+                "School Life", "Club Activities", "Sports", "Music", "Idol", "Idol Group",
+                "Historical", "Medieval", "Modern", "Sci-Fi", "Cyberpunk", "Dystopia",
+                "Post-Apocalyptic", "Magic", "Summoning", "Battle", "War", "Conquest",
+                "Adventure", "Exploration", "Treasure Hunt", "Treasure", "Gold", "Jewels",
+                "Comedy", "Parody", "Parody", "Parody", "Parody", "Parody"
+            ],
             types: ["All", "Doujinshi", "Manga", "Artist CG", "Game CG", "Image Set"],
             statuses: ["Any", "Completed"],
             sorts: ["Popular", "Latest"],
             languages: ["English", "Japanese", "Chinese", "Korean", "Translated", "All"],
             popularWindows: ["All-Time", "Today", "Week"],
-            isDoujinshiSource: true
+            isDoujinshiSource: true,
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true,
+            supportsArtistAutocomplete: true,
+            supportsGroupAutocomplete: true
         });
     }
 
@@ -34,8 +53,11 @@
         if (lang && lang !== "All") {
             parts.push(`language:${lang.toLowerCase()}`);
         }
-        if (f.type && f.type !== "All") {
-            parts.push(`category:"${f.type.toLowerCase()}"`);
+        if (Array.isArray(f.types) && f.types.length > 0) {
+            const incTypes = f.types.filter(t => t !== "All" && !t.startsWith("Exclude:"));
+            for (const t of incTypes) parts.push(`category:"${t.toLowerCase()}"`);
+            const excTypes = f.types.filter(t => t.startsWith("Exclude:")).map(t => t.slice(8));
+            for (const t of excTypes) parts.push(`-category:"${t.toLowerCase()}"`);
         }
         if (Array.isArray(f.genres)) {
             for (const g of f.genres) parts.push(`tag:"${g.toLowerCase()}"`);
@@ -62,10 +84,16 @@
             }
         }
         if (f.artist && f.artist.trim().length > 0) {
-            parts.push(`artist:"${f.artist.trim().toLowerCase()}"`);
+            for (const a of f.artist.split(",")) {
+                const name = a.trim().toLowerCase().replace(/^"|"$/g, "");
+                if (name) parts.push(`artist:"${name}"`);
+            }
         }
         if (f.group && f.group.trim().length > 0) {
-            parts.push(`group:"${f.group.trim().toLowerCase()}"`);
+            for (const gr of f.group.split(",")) {
+                const name = gr.trim().toLowerCase().replace(/^"|"$/g, "");
+                if (name) parts.push(`group:"${name}"`);
+            }
         }
         if (f.minPages && f.minPages > 0) {
             parts.push(`pages:>=${f.minPages}`);
@@ -139,25 +167,35 @@
         const metaParts = [];
         if (g.num_pages) metaParts.push(`${g.num_pages} pages`);
         if (groupTag && groupTag.name) metaParts.push(`Group: ${groupTag.name}`);
-        if (g.num_favorites) metaParts.push(`â™¥ ${g.num_favorites}`);
+        if (g.num_favorites) metaParts.push(`♥ ${g.num_favorites}`);
         return JSON.stringify({
             id: gid || id,
             title: (g.title && (g.title.english || g.title.japanese)) || g.english_title || `Gallery #${gid}`,
             coverURL: thumb,
             author: artistTag ? artistTag.name : null,
             status: "completed",
-            summary: metaParts.join(" â€¢ "),
+            summary: metaParts.join(" • "),
             genres: tags
         });
     }
 
     function getChapters(mangaId) {
+        const gid = String(mangaId).replace(/[^0-9]/g, "");
+        const g = safeJSON(httpGet(`${API}/galleries/${gid}`, null), {});
+        let uploadedAt = null;
+        if (g.upload_date && typeof g.upload_date === "number") {
+            const d = new Date(g.upload_date * 1000);
+            uploadedAt = d.toISOString().split("T")[0];
+        } else if (typeof g.upload_date === "string" && g.upload_date.trim().length > 0) {
+            uploadedAt = g.upload_date.trim();
+        }
+        const groupTag = (g.tags || []).find(t => t.type === "group");
         return JSON.stringify([{
-            id: String(mangaId).replace(/[^0-9]/g, ""),
+            id: gid,
             title: "Full Gallery",
             chapterNumber: 1,
-            scanlator: "NHentai",
-            uploadedAt: null
+            scanlator: (groupTag && groupTag.name) ? `Group: ${groupTag.name}` : "NHentai",
+            uploadedAt: uploadedAt
         }]);
     }
 

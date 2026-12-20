@@ -74,6 +74,11 @@ public struct SettingsView: View {
                             UserDefaults.standard.set(newValue, forKey: "koma.nsfw.enabled")
                             store.save()
                         }
+
+                    Toggle("Auto-Update Cover Artwork", isOn: $bindableStore.autoUpdateCovers)
+                        .onChange(of: store.autoUpdateCovers) { _, _ in
+                            store.save()
+                        }
                 }
 
                 Section("Installed Extensions (\(store.sources.count))") {

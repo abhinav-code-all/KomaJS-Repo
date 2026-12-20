@@ -31,6 +31,7 @@ public final class LibraryStore {
     public var totalPagesRead: Int = 0
     public var pinnedSourceIds: Set<String> = [BuiltInExtensions.mangaDex.id, BuiltInExtensions.asuraScans.id]
     public var showNSFW: Bool = false
+    public var autoUpdateCovers: Bool = true
     /// Tracks last opened/read chapter ID per `manga.compositeKey` even if not yet in Library.
     public var lastReadChapterMap: [String: String] = [:]
     public var savedRepos: [SavedRepo] = []
@@ -62,6 +63,7 @@ public final class LibraryStore {
         var totalPagesRead: Int?
         var pinnedSourceIds: Set<String>?
         var showNSFW: Bool?
+        var autoUpdateCovers: Bool?
         var lastReadChapterMap: [String: String]?
     }
 
@@ -108,6 +110,20 @@ public final class LibraryStore {
     }
 
     // MARK: - Library & Categories
+
+    /// Updates cover artwork for a manga in Library and invalidates the stale image cache entry.
+    @MainActor
+    public func updateCoverURL(for manga: Manga, newCoverURL: String) {
+        let trimmed = newCoverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let old = manga.coverURL, old != trimmed {
+            PageImageCache.shared.invalidate(urlString: old, sourceId: manga.sourceId)
+        }
+        if let idx = library.firstIndex(where: { $0.compositeKey == manga.compositeKey }) {
+            library[idx].coverURL = trimmed
+            save()
+        }
+    }
 
     public func isInLibrary(_ manga: Manga) -> Bool {
         library.contains(where: { $0.compositeKey == manga.compositeKey })
@@ -523,6 +539,7 @@ public final class LibraryStore {
             totalPagesRead: totalPagesRead,
             pinnedSourceIds: pinnedSourceIds,
             showNSFW: showNSFW,
+            autoUpdateCovers: autoUpdateCovers,
             lastReadChapterMap: lastReadChapterMap
         )
     }
@@ -559,6 +576,7 @@ public final class LibraryStore {
         self.totalPagesRead = decoded.totalPagesRead ?? 0
         if let pinned = decoded.pinnedSourceIds { self.pinnedSourceIds = pinned }
         self.showNSFW = decoded.showNSFW ?? false
+        self.autoUpdateCovers = decoded.autoUpdateCovers ?? true
         self.lastReadChapterMap = decoded.lastReadChapterMap ?? [:]
         UserDefaults.standard.set(self.showNSFW, forKey: "koma.nsfw.enabled")
     }

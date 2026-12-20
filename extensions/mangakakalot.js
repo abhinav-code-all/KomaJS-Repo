@@ -23,7 +23,7 @@
                 "Thriller", "Supernatural", "Action", "Comedy", "Drama",
                 "Historical", "Office Workers", "Sports", "Murim"
             ],
-            types: ["All", "Ongoing", "Completed"],
+            types: ["All", "Manga", "Manhwa", "Manhua", "Webtoon", "Doujinshi", "One-shot"],
             statuses: ["Any", "Ongoing", "Completed"],
             sorts: ["Popular", "Latest", "Top Rated"],
             supportsExcludeTags: true,

@@ -1,18 +1,31 @@
-﻿// @id org.mangapill.en
-// @name MangaPill
-// @version 1.1.0
-// @language en
-// @baseURL https://mangapill.com
-// @iconURL https://mangapill.com/favicon.ico
-// @nsfw false
+
     const BASE = "https://mangapill.com";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror", "Mystery", "Psychological", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural"],
+            genres: [
+                "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
+                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
+                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
+                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
+                "Historical", "Josei", "Mature", "Mecha", "Seinen", "Shoujo",
+                "Shounen", "Smut", "Yaoi", "Yuri"
+            ],
+            themes: [
+                "Isekai", "Murim", "Regression", "Reincarnation", "System",
+                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
+                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
+                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
+                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
+                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
+                "Action", "Adventure", "Fantasy", "School Life", "Mystery"
+            ],
+            types: ["Any", "Manga", "Manhwa", "Manhua", "Doujinshi", "One-shot", "Webtoon"],
             statuses: ["Any", "Publishing", "Finished", "On Hiatus"],
-            sorts: ["Popular", "Latest"]
+            sorts: ["Popular", "Latest"],
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true
         });
     }
 
@@ -87,9 +100,14 @@
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
         let url = `${BASE}/search?page=${page}`;
-        if (f.status && f.status !== "Any") url += `&status=${encodeURIComponent(f.status.toLowerCase())}`;
+        if (f.types && Array.isArray(f.types) && f.types.length > 0) {
+            f.types.forEach(t => url += `&type=${encodeURIComponent(t.toLowerCase())}`);
+        }
         if (Array.isArray(f.genres)) {
-            for (const g of f.genres) url += `&genre=${encodeURIComponent(g)}`;
+            f.genres.forEach(g => url += `&genre=${encodeURIComponent(g)}`);
+        }
+        if (Array.isArray(f.themes)) {
+            f.themes.forEach(t => url += `&theme=${encodeURIComponent(t)}`);
         }
         return parseList(httpGet(url, HEADERS));
     }
@@ -123,14 +141,17 @@
         for (const el of links) {
             const href = absUrl(el.attrs && el.attrs.href);
             if (!href) continue;
-            const title = (el.text || "").trim() || "Chapter";
+            const rawText = (el.text || "").trim();
+            const titleAttr = (el.attrs && el.attrs.title) || "";
+            const dateMatch = (rawText + " " + titleAttr).match(/(\d+\s+(?:min|minute|hour|day|week|month|year)s?\s+ago|yesterday|today|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})/i);
+            const title = rawText.replace(dateMatch ? dateMatch[0] : "", "").trim() || "Chapter";
             const m = title.match(/(\d+(?:\.\d+)?)/);
             chapters.push({
                 id: href,
                 title: title,
                 chapterNumber: m ? parseFloat(m[1]) : 0,
                 scanlator: "MangaPill",
-                uploadedAt: null
+                uploadedAt: dateMatch ? dateMatch[0] : null
             });
         }
         return JSON.stringify(chapters);

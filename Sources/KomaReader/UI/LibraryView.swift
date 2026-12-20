@@ -402,16 +402,20 @@ public struct MangaCard: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                Color.clear
+                Color.secondary.opacity(0.12)
+                    .frame(maxWidth: .infinity)
                     .aspectRatio(2 / 3, contentMode: .fit)
                     .overlay {
-                        AuthenticatedImage(
-                            urlString: manga.coverURL,
-                            sourceId: manga.sourceId,
-                            fallbackTitle: manga.title
-                        )
+                        GeometryReader { geo in
+                            AuthenticatedImage(
+                                urlString: manga.coverURL,
+                                sourceId: manga.sourceId,
+                                fallbackTitle: manga.title
+                            )
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                        }
                     }
-                    .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
