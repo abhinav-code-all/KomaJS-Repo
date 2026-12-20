@@ -7,133 +7,16 @@
             genres: [],
             themes: [],
             tags: [
-                "ahegao",
-                "ai generated",
-                "anal",
-                "anal intercourse",
-                "anthology",
-                "bald",
-                "bbm",
-                "bbw",
-                "beauty mark",
-                "big areolae",
-                "big ass",
-                "big breasts",
-                "big penis",
-                "bikini",
-                "blackmail",
-                "blindfold",
-                "blowjob",
-                "bodystocking",
-                "bondage",
-                "bukkake",
-                "bunny girl",
-                "catgirl",
-                "cheating",
-                "collar",
-                "condom",
-                "crossdressing",
-                "cunnilingus",
-                "dark skin",
-                "defloration",
-                "demon girl",
-                "dilf",
-                "double penetration",
-                "drugs",
-                "elf",
-                "exhibitionism",
-                "fairy",
-                "females only",
-                "femdom",
-                "filming",
-                "fingering",
-                "footjob",
-                "full censorship",
-                "full color",
-                "futanari",
-                "gag",
-                "garter belt",
-                "gender bender",
-                "glasses",
-                "glory hole",
-                "gloves",
-                "gothic lolita",
-                "group",
-                "gyaru",
-                "hairy",
-                "handjob",
-                "harem",
-                "horns",
-                "huge breasts",
-                "impregnation",
-                "incest",
-                "kemonomimi",
-                "kimono",
-                "kissing",
-                "lactation",
-                "lingerie",
-                "maid",
-                "males only",
-                "masturbation",
-                "mermaid",
-                "milf",
-                "mind break",
-                "mind control",
-                "mosaic censorship",
-                "mother",
-                "multi-work series",
-                "muscle",
-                "nakadashi",
-                "netorare",
-                "no penetration",
-                "pantyhose",
-                "paizuri",
-                "piercing",
-                "ponytail",
-                "pregnant",
-                "prostitution",
-                "rough translation",
-                "saliva",
-                "schoolboy uniform",
-                "schoolgirl uniform",
-                "sex toys",
-                "sister",
-                "sleeping",
-                "slime girl",
-                "small breasts",
-                "sole female",
-                "sole male",
-                "squirting",
-                "stockings",
-                "stomach deformation",
-                "story arc",
-                "sweating",
-                "swimsuit",
-                "tail",
-                "tankoubon",
-                "tanlines",
-                "teacher",
-                "tentacles",
-                "tights",
-                "tomgirl",
-                "transparent clothing",
-                "twintails",
-                "uncensored",
-                "unusual pupils",
-                "urination",
-                "very long hair",
-                "virginity",
-                "whip",
-                "x-ray",
-                "yaoi",
-                "yuri",
-                "ffm threesome",
-                "mmf threesome"
+                "Adult", "Anal", "Big Breasts", "Comedy", "Compilation",
+                "Doujinshi", "Ecchi", "Futanari", "Gender Bender", "Harem",
+                "Incest", "Lactation", "Licensed", "Masturbation", "Oneshot",
+                "Rape", "Robotics", "Romance", "School Life", "Serialized",
+                "Tentacles", "Tragedy", "Un-censored", "Yaoi", "Yuri"
             ],
-            types: ["All", "Doujinshi", "Manga", "Artist CG", "Game CG", "Image Set"],
-            statuses: ["Any", "Completed"],
-            sorts: ["Popular", "Latest"],
-            languages: ["English", "Japanese", "Chinese", "Korean", "Translated", "All"],
+            types: ["All", "Doujinshi", "Original", "Tankoubon"],
+            statuses: ["Any", "Ongoing", "Completed"],
+            sorts: ["Popular", "Latest", "Trending", "Top Rated", "A-Z"],
+            languages: ["English", "All"],
             popularWindows: ["All-Time", "Today", "Week"],
             isDoujinshiSource: true,
             supportsExcludeTags: true,
@@ -194,6 +77,14 @@
         return parsed;
     }
 
+    function fetchTagDirectory(page) {
+        const url = `${BASE}/hentai-list/all/any/all/most-popular/${page || 1}`;
+        const html = httpGet(url, HEADERS);
+        const els = JSON.parse(htmlSelect(html, "a[href*='/hentai-list/category/']") || "[]");
+        const tags = Array.from(new Set(els.map(e => (e.text || "").replace(/\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$/, "").trim()).filter(t => t.length > 1 && t.length < 40)));
+        return JSON.stringify(tags);
+    }
+
     function getPopular(page) {
         return fetchCards(`${BASE}/hentai-list/all/any/all/most-popular/${page}`);
     }
@@ -204,33 +95,28 @@
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
-        const sortPath = f.sort === "Latest" ? "last-updated" : "most-popular";
-        
-        const qParts = [];
-        if (Array.isArray(f.genres)) {
-            for (const g of f.genres) qParts.push(`tag:"${g.toLowerCase()}"`);
+        let sortPath = "most-popular";
+        if (f.sort === "Latest") sortPath = "last-updated";
+        else if (f.sort === "Trending") sortPath = "trending";
+        else if (f.sort === "Top Rated") sortPath = "top-rating";
+        else if (f.sort === "A-Z") sortPath = "alphabetical";
+        else if (f.popularWindow === "Today") sortPath = "most-popular-daily";
+        else if (f.popularWindow === "Week") sortPath = "most-popular-weekly";
+
+        const slugify = (s) => String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        if (f.artist && f.artist.trim()) {
+            const slug = slugify(f.artist.split(",")[0]);
+            if (slug) return fetchCards(`${BASE}/hentai-list/artist/${slug}/all/${sortPath}/${page}`);
         }
-        if (Array.isArray(f.themes)) {
-            for (const t of f.themes) qParts.push(`tag:"${t.toLowerCase()}"`);
+        const rawTags = [];
+        if (f.tags && f.tags.trim()) rawTags.push(...f.tags.split(",").map(s => s.trim()).filter(Boolean));
+        if (Array.isArray(f.genres)) rawTags.push(...f.genres);
+        if (Array.isArray(f.themes)) rawTags.push(...f.themes);
+        if (rawTags.length > 0) {
+            const slug = slugify(rawTags[0]);
+            if (slug) return fetchCards(`${BASE}/hentai-list/category/${slug}/all/${sortPath}/${page}`);
         }
-        if (f.tags && f.tags.trim()) {
-            for (const tok of f.tags.split(",")) {
-                const s = tok.trim();
-                if (s) qParts.push(s.includes(":") ? s : `tag:"${s.toLowerCase()}"`);
-            }
-        }
-        if (f.artist && f.artist.trim()) qParts.push(`artist:"${f.artist.trim().toLowerCase()}"`);
-        
-        if (qParts.length > 0) {
-            // Hentai2Read uses /browse with q and sort parameters
-            return fetchCards(`${BASE}/browse?q=${encodeURIComponent(qParts.join(" "))}&sort=${sortPath}&page=${page}`);
-        }
-        // Fix: A-Z sort needs different implementation
-        if (f.sort === "A-Z") {
-            return fetchCards(`${BASE}/browse?sort=name&page=${page}`);
-        }
-        // Return distinct results based on sort
-        return f.sort === "Latest" ? getLatest(page) : getPopular(page);
+        return fetchCards(`${BASE}/hentai-list/all/any/all/${sortPath}/${page}`);
     }
 
     function search(query, page, filtersJSON) {

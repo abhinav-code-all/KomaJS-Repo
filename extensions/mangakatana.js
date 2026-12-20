@@ -5,23 +5,17 @@
     function getFilterSchema() {
         return JSON.stringify({
             genres: [
-                "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
-                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
-                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
-                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
-                "Historical", "Josei", "Mature", "Mecha", "Seinen", "Shoujo",
-                "Shounen", "Smut", "Yaoi", "Yuri", "Harem", "Doujinshi",
-                "School Life", "Academy", "Monsters", "Demons", "Magic",
-                "Time Travel", "Reincarnation", "Regeneration", "System"
+                "Action", "Adventure", "Comedy", "Doujinshi", "Drama", "Ecchi",
+                "Fantasy", "Harem", "Historical", "Horror", "Isekai", "Josei",
+                "Martial Arts", "Mature", "Mecha", "Mystery", "Psychological",
+                "Romance", "School Life", "Sci-Fi", "Seinen", "Shoujo",
+                "Shounen", "Slice of Life", "Smut", "Sports", "Supernatural",
+                "Thriller", "Tragedy", "Yaoi", "Yuri"
             ],
             themes: [
-                "Isekai", "Murim", "Regression", "Reincarnation", "System",
-                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
-                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
-                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
-                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
-                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
-                "Action", "Adventure", "Fantasy", "School Life", "Mystery"
+                "Academy", "Demons", "Magic", "Monsters", "Murim",
+                "Office Workers", "Regression", "Reincarnation", "System",
+                "Time Travel", "Tower/Dungeon"
             ],
             types: ["All", "Manga", "Manhwa", "Manhua", "Webtoon", "Doujinshi", "One-shot"],
             statuses: ["Any", "Ongoing", "Completed", "Hiatus"],
@@ -105,11 +99,12 @@
         const covers = JSON.parse(htmlSelect(html, "div.cover img") || "[]");
         const descs = JSON.parse(htmlSelect(html, "div.summary p") || "[]");
         const genres = JSON.parse(htmlSelect(html, "div.genres a") || "[]");
+        const authors = JSON.parse(htmlSelect(html, "div.authors a, a.author") || "[]");
         return JSON.stringify({
             id: url,
             title: titles.length > 0 ? titles[0].text.trim() : "Manga",
             coverURL: covers.length > 0 ? absUrl(covers[0].attrs.src) : null,
-            author: null,
+            author: authors.length > 0 ? authors[0].text.trim() : null,
             status: null,
             summary: descs.map(d => d.text.trim()).join("\n"),
             genres: genres.map(g => g.text.trim()).filter(Boolean)

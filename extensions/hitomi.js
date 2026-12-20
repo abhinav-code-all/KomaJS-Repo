@@ -6,7 +6,7 @@
 // @iconURL https://hitomi.la/favicon.ico
 // @nsfw true
     const BASE = "https://hitomi.la";
-    const LTN = "https://ltn.hitomi.la";
+    const LTN = "https://ltn.gold-usergeneratedcontent.net";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/", "Accept": "application/json,text/html" });
 
     function getFilterSchema() {
@@ -222,31 +222,96 @@
         if (!info) {
             return JSON.stringify({ id: gid, title: `Gallery #${gid}`, coverURL: null, author: null, status: "completed", summary: "", genres: [] });
         }
-        const tags = (info.tags || []).map(t => t.tag).filter(Boolean);
-        const artist = info.artists && info.artists[0] ? info.artists[0].artist : null;
+        const tags = (info.tags || []).map(t => (t.tag || "").trim()).filter(Boolean);
+        const artists = (info.artists || []).map(a => (a.artist || "").trim()).filter(Boolean);
+        const groups = (info.groups || []).map(g => (g.group || "").trim()).filter(Boolean);
+        const metaParts = [];
+        if (info.type) metaParts.push(`Type: ${info.type}`);
+        if (Array.isArray(info.files)) metaParts.push(`${info.files.length} pages`);
+        if (groups.length > 0) metaParts.push(`Group: ${groups.join(", ")}`);
+        if (info.date) metaParts.push(String(info.date).split(" ")[0]);
         return JSON.stringify({
             id: gid,
             title: info.title || info.japanese_title || `Gallery #${gid}`,
             coverURL: null,
-            author: artist,
+            author: artists.length > 0 ? artists[0] : null,
+            artists: artists,
+            groups: groups,
             status: "completed",
-            summary: info.type ? `Type: ${info.type} • ${(info.files || []).length} pages` : "",
-            genres: tags
+            summary: metaParts.join(" • "),
+            genres: tags,
+            tags: tags
         });
     }
 
     function getChapters(mangaId) {
+        const gid = String(mangaId).replace(/[^0-9]/g, "");
+        const raw = httpGet(`${LTN}/galleries/${gid}.js`, HEADERS);
+        const jsonText = raw.replace(/^var\s+galleryinfo\s*=\s*/, "").replace(/;\s*$/, "");
+        const info = safeJSON(jsonText, null);
+        const uploadedAt = info && info.date ? String(info.date).split(" ")[0] : null;
+        const groupName = info && Array.isArray(info.groups) && info.groups[0] ? info.groups[0].group : null;
         return JSON.stringify([{
-            id: String(mangaId).replace(/[^0-9]/g, ""),
+            id: gid,
             title: "Full Gallery",
             chapterNumber: 1,
-            scanlator: "Hitomi",
-            uploadedAt: null
+            scanlator: groupName ? `Group: ${groupName}` : "Hitomi",
+            uploadedAt: uploadedAt
         }]);
+    }
+
+    function loadGG() {
+        const js = httpGet(`${LTN}/gg.js`, HEADERS);
+        if (!js) return null;
+        const bMatch = js.match(/b:\s*'([^']+)'/);
+        const bVal = bMatch ? bMatch[1] : "";
+        const oMatch = js.match(/var\s+o\s*=\s*(\d+)/);
+        let defaultO = oMatch ? parseInt(oMatch[1], 10) : 0;
+        const altOMatch = js.match(/o\s*=\s*(\d+)\s*;\s*break;/);
+        const matchO = altOMatch ? parseInt(altOMatch[1], 10) : 1;
+        const caseSet = {};
+        const re = /case\s+(\d+)\s*:/g;
+        let m;
+        while ((m = re.exec(js)) !== null) {
+            caseSet[parseInt(m[1], 10)] = true;
+        }
+        return {
+            b: bVal,
+            m: function(g) { return caseSet[g] ? matchO : defaultO; },
+            s: function(h) {
+                const sm = /(..)(.)$/.exec(h);
+                return sm ? String(parseInt(sm[2] + sm[1], 16)) : "0";
+            }
+        };
     }
 
     function getPages(chapterId) {
         const gid = String(chapterId).replace(/[^0-9]/g, "");
+        // Primary: resolve direct gold-usergeneratedcontent.net URLs via galleries/{id}.js + gg.js
+        const raw = httpGet(`${LTN}/galleries/${gid}.js`, HEADERS);
+        const jsonText = raw.replace(/^var\s+galleryinfo\s*=\s*/, "").replace(/;\s*$/, "");
+        const info = safeJSON(jsonText, null);
+        const gg = loadGG();
+        if (info && Array.isArray(info.files) && info.files.length > 0 && gg) {
+            const pages = [];
+            for (let i = 0; i < info.files.length; i++) {
+                const f = info.files[i];
+                if (!f || !f.hash) continue;
+                const hash = String(f.hash);
+                const ext = f.haswebp ? "webp" : ((f.name && f.name.split(".").pop()) || "jpg");
+                const subMatch = hash.match(/([0-9a-f]{2})([0-9a-f])$/i);
+                const g = subMatch ? parseInt(subMatch[2] + subMatch[1], 16) : 0;
+                const sub = "w" + (1 + gg.m(g));
+                const path = gg.b + gg.s(hash) + "/" + hash + "." + ext;
+                pages.push({
+                    index: pages.length,
+                    imageURL: `https://${sub}.gold-usergeneratedcontent.net/${path}`,
+                    headers: { "Referer": BASE + "/" }
+                });
+            }
+            if (pages.length > 0) return JSON.stringify(pages);
+        }
+        // Fallback: WebView reader DOM
         const html = webViewGet(`${BASE}/reader/${gid}.html`, 10);
         const imgs = safeJSON(htmlSelect(html, "div#comicImages img, img.lillie"), []);
         const pages = [];

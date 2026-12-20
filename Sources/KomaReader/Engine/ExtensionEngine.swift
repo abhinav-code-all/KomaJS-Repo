@@ -289,23 +289,50 @@ public actor ExtensionEngine {
             let status: String?
             let summary: String?
             let genres: [String]?
+            let tags: [String]?
+            let themes: [String]?
+            let artists: [String]?
+            let groups: [String]?
         }
         let dto = try JSONDecoder().decode(JSMangaDetail.self, from: Data(raw.utf8))
+        let stripCount: (String) -> String = { rawTag in
+            rawTag.replacingOccurrences(
+                of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#,
+                with: "",
+                options: .regularExpression
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let cleanGenres = (dto.genres ?? []).map(stripCount).filter { !$0.isEmpty }
+        let cleanTags = (dto.tags ?? []).map(stripCount).filter { !$0.isEmpty }
+        let cleanThemes = (dto.themes ?? []).map(stripCount).filter { !$0.isEmpty }
+        let cleanArtists = ((dto.artists ?? []) + (dto.author.map { [$0] } ?? [])).map(stripCount).filter { !$0.isEmpty }
+        let cleanGroups = (dto.groups ?? []).map(stripCount).filter { !$0.isEmpty }
+        var mergedLabels: [String] = []
+        var seenLabels = Set<String>()
+        for label in cleanGenres + cleanTags + cleanThemes {
+            let key = label.lowercased()
+            if seenLabels.insert(key).inserted {
+                mergedLabels.append(label)
+            }
+        }
         let manga = Manga(
             id: dto.id,
             sourceId: sourceId,
             title: dto.title,
             coverURL: dto.coverURL,
-            author: dto.author,
+            author: dto.author ?? cleanArtists.first,
             status: dto.status,
             summary: dto.summary,
-            genres: dto.genres ?? []
+            genres: mergedLabels
         )
-        // Passively learn tags/genres/artists from every opened manga
+        // Passively learn tags/genres/themes/artists/groups from every opened manga
         await LibraryStore.shared.recordLearnedFilters(
             sourceId: sourceId,
-            tags: dto.genres ?? [],
-            artists: dto.author.map { [$0] } ?? []
+            tags: cleanTags.isEmpty ? cleanGenres : cleanTags,
+            genres: cleanGenres,
+            themes: cleanThemes,
+            artists: cleanArtists,
+            groups: cleanGroups
         )
         return manga
     }

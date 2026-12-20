@@ -6,20 +6,15 @@
         return JSON.stringify({
             genres: [
                 "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
-                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
-                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
-                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
-                "Historical", "Josei", "Mature", "Mecha", "Seinen", "Shoujo",
-                "Shounen", "Smut", "Yaoi", "Yuri"
+                "Historical", "Horror", "Isekai", "Josei", "Martial Arts", "Mature",
+                "Mecha", "Mystery", "Psychological", "Romance", "Sci-Fi", "Seinen",
+                "Shoujo", "Shounen", "Slice of Life", "Smut", "Sports",
+                "Supernatural", "Thriller", "Tragedy", "Yaoi", "Yuri"
             ],
             themes: [
-                "Isekai", "Murim", "Regression", "Reincarnation", "System",
-                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
-                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
-                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
-                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
-                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
-                "Action", "Adventure", "Fantasy", "School Life", "Mystery"
+                "Academy", "Demons", "Harem", "Isekai", "Magic", "Monsters",
+                "Murim", "Office Workers", "Regression", "Reincarnation",
+                "School Life", "System", "Time Travel", "Tower/Dungeon"
             ],
             types: ["Any", "Manga", "Manhwa", "Manhua", "Doujinshi", "One-shot", "Webtoon"],
             statuses: ["Any", "Publishing", "Finished", "On Hiatus"],
@@ -100,7 +95,14 @@
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
         let url = `${BASE}/search?page=${page}`;
-        const statusMap = { "Ongoing": "publishing", "Completed": "finished", "Hiatus": "on hiatus" };
+        const statusMap = {
+            "Publishing": "publishing",
+            "Ongoing": "publishing",
+            "Finished": "finished",
+            "Completed": "finished",
+            "On Hiatus": "on hiatus",
+            "Hiatus": "on hiatus"
+        };
         if (f.status && statusMap[f.status]) {
             url += `&status=${encodeURIComponent(statusMap[f.status])}`;
         }

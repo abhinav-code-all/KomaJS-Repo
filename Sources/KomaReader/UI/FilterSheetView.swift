@@ -258,7 +258,7 @@ struct EnhancedFilterSheetView: View {
                     }
                     .padding(.vertical, 4)
                 }
-                Text("Tap to include, tap again to exclude.")
+                Text("Tap to include, tap again to remove.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else {
@@ -348,7 +348,10 @@ struct EnhancedFilterSheetView: View {
         !viewModel.includedTags.isEmpty ||
         !viewModel.excludedTags.isEmpty ||
         !viewModel.includedArtists.isEmpty ||
-        !viewModel.includedGroups.isEmpty
+        !viewModel.includedGroups.isEmpty ||
+        selection.status != "Any" ||
+        selection.minChapters > 0 ||
+        selection.minPages > 0
     }
 
     private func handleTypeSelection(_ type: String) {
@@ -360,8 +363,8 @@ struct EnhancedFilterSheetView: View {
 
         let excKey = "Exclude:\(type)"
         if selection.types.contains(type) {
+            // Consistent toggle UX: tapping an included type removes it instead of jumping to Exclude.
             selection.types.removeAll { $0 == type }
-            selection.types.append(excKey)
         } else if selection.types.contains(excKey) {
             selection.types.removeAll { $0 == excKey }
         } else {

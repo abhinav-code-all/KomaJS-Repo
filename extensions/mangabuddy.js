@@ -5,21 +5,17 @@
     function getFilterSchema() {
         return JSON.stringify({
             genres: [
-                "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
-                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
-                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
-                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
-                "Harem", "Yaoi", "Yuri", "Historical", "Josei", "Mature",
-                "Mecha", "Seinen", "Shoujo", "Shounen", "Smut", "Doujinshi"
+                "Action", "Adventure", "Comedy", "Doujinshi", "Drama", "Ecchi",
+                "Fantasy", "Harem", "Historical", "Horror", "Isekai", "Josei",
+                "Martial Arts", "Mature", "Mecha", "Mystery", "Psychological",
+                "Romance", "Sci-Fi", "Seinen", "Shoujo", "Shounen",
+                "Slice of Life", "Smut", "Sports", "Supernatural", "Thriller",
+                "Tragedy", "Yaoi", "Yuri"
             ],
             themes: [
-                "Isekai", "Murim", "Regression", "Reincarnation", "System",
-                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
-                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
-                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
-                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
-                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
-                "Action", "Adventure", "Fantasy"
+                "Academy", "Demons", "Magic", "Monsters", "Murim",
+                "Office Workers", "Regression", "Reincarnation", "School Life",
+                "System", "Time Travel", "Tower/Dungeon"
             ],
             statuses: ["Any", "Ongoing", "Completed"],
             sorts: ["Popular", "Latest", "Top Rated"],
@@ -158,15 +154,27 @@
 
     function getChapters(mangaId) {
         const url = absUrl(mangaId);
+        const xhrHeaders = JSON.stringify({ "Referer": url, "X-Requested-With": "XMLHttpRequest" });
         const slug = url.replace(BASE, "").replace(/^\/+|\/+$/g, "").split("/")[0];
         let html = "";
-        if (slug) {
-            // MangaBuddy loads chapters dynamically from this endpoint
-            html = httpGet(`${BASE}/api/manga/${slug}/chapters?source=detail`, HEADERS);
+        let rows = [];
+
+        // Fetch manga detail page first to extract numeric bookId (required by many MangaBuddy titles)
+        const detailHtml = httpGet(url, HEADERS);
+        const bookIdMatch = (detailHtml || "").match(/var\s+bookId\s*=\s*['"]?(\d+)['"]?/i)
+            || (detailHtml || "").match(/book_id\s*[:=]\s*['"]?(\d+)['"]?/i);
+        const apiKey = bookIdMatch ? bookIdMatch[1] : slug;
+
+        if (apiKey) {
+            html = httpGet(`${BASE}/api/manga/${apiKey}/chapters?source=detail`, xhrHeaders);
+            rows = JSON.parse(htmlSelect(html, "li, a[href*='/chapter']") || "[]");
         }
-        let rows = JSON.parse(htmlSelect(html, "li, a[href*='/chapter']") || "[]");
-        if (rows.length === 0) {
-            html = httpGet(url, HEADERS);
+        if (rows.length === 0 && slug && apiKey !== slug) {
+            html = httpGet(`${BASE}/api/manga/${slug}/chapters?source=detail`, xhrHeaders);
+            rows = JSON.parse(htmlSelect(html, "li, a[href*='/chapter']") || "[]");
+        }
+        if (rows.length === 0 && detailHtml) {
+            html = detailHtml;
             rows = JSON.parse(htmlSelect(html, "ul#chapter-list li, div.chapter-list li, ul#chapter-list a, div.chapter-list a") || "[]");
         }
         if (rows.length === 0) {

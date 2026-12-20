@@ -6,22 +6,15 @@
         return JSON.stringify({
             genres: [
                 "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
-                "Horror", "Isekai", "Martial Arts", "Mystery", "Romance",
-                "Sci-Fi", "Slice of Life", "Sports", "Supernatural", "Thriller",
-                "Action", "Adventure", "Comedy", "Drama", "Historical",
-                "Josei", "Mature", "Mecha", "Mystery", "Psychological",
-                "Romance", "Sci-Fi", "Seinen", "Shoujo", "Shounen",
-                "Slice of Life", "Sports", "Supernatural", "Thriller", "Tragedy",
-                "Murim", "System", "Tower/Dungeon", "Villainess"
+                "Historical", "Horror", "Isekai", "Josei", "Martial Arts", "Mature",
+                "Mecha", "Mystery", "Psychological", "Romance", "Sci-Fi", "Seinen",
+                "Shoujo", "Shounen", "Slice of Life", "Sports", "Supernatural",
+                "Thriller", "Tragedy", "Villainess"
             ],
             themes: [
-                "Isekai", "Murim", "Regression", "Reincarnation", "System",
-                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
-                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
-                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
-                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
-                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
-                "Action", "Adventure", "Fantasy", "School Life", "Mystery"
+                "Academy", "Demons", "Harem", "Magic", "Monsters", "Murim",
+                "Office Workers", "Regression", "Reincarnation", "School Life",
+                "System", "Time Travel", "Tower/Dungeon", "Yaoi", "Yuri"
             ],
             statuses: ["Any", "Ongoing", "Completed"],
             sorts: ["Popular", "Latest", "Top Rated", "A-Z"],

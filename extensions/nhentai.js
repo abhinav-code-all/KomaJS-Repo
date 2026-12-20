@@ -299,24 +299,27 @@
                 genres: Array.from(new Set(tagEls.map(t => t.text.trim()).filter(Boolean)))
             });
         }
-        const tags = (g.tags || []).map(t => t.name).filter(Boolean);
-        const artistTag = (g.tags || []).find(t => t.type === "artist");
-        const groupTag = (g.tags || []).find(t => t.type === "group");
+        const tags = (g.tags || []).map(t => (t.name || "").replace(/\s*\(\s*[\d,.]+\s*[kKmM]?\s*\)\s*$/, "").trim()).filter(Boolean);
+        const artists = (g.tags || []).filter(t => t.type === "artist").map(t => (t.name || "").trim()).filter(Boolean);
+        const groups = (g.tags || []).filter(t => t.type === "group").map(t => (t.name || "").trim()).filter(Boolean);
         const thumb = g.thumbnail
             ? (g.thumbnail.startsWith("http") ? g.thumbnail : `https://t.nhentai.net/${String(g.thumbnail).replace(/^\/+/, "")}`)
             : (g.cover && g.cover.path ? `https://t.nhentai.net/${String(g.cover.path).replace(/^\/+/, "")}` : null);
         const metaParts = [];
         if (g.num_pages) metaParts.push(`${g.num_pages} pages`);
-        if (groupTag && groupTag.name) metaParts.push(`Group: ${groupTag.name}`);
+        if (groups.length > 0) metaParts.push(`Group: ${groups.join(", ")}`);
         if (g.num_favorites) metaParts.push(`♥ ${g.num_favorites}`);
         return JSON.stringify({
             id: gid || id,
             title: (g.title && (g.title.english || g.title.pretty || g.title.japanese)) || g.english_title || `Gallery #${gid}`,
             coverURL: thumb,
-            author: artistTag ? artistTag.name : null,
+            author: artists.length > 0 ? artists[0] : null,
+            artists: artists,
+            groups: groups,
             status: "completed",
             summary: metaParts.join(" • "),
-            genres: tags
+            genres: tags,
+            tags: tags
         });
     }
 

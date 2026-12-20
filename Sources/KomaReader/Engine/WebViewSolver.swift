@@ -95,27 +95,42 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
         Task { @MainActor [weak self] in
             guard let self, self.continuation != nil else { return }
             // Auto-dismiss simple 18+ self-attestation age-gate modals (not CAPTCHAs)
-            _ = try? await webView.evaluateJavaScript("""
+            let gateAction = (try? await webView.evaluateJavaScript("""
                 (function() {
                     const txt = (document.body && document.body.innerText || "").toLowerCase();
-                    if (txt.includes("are you 18 or older") || txt.includes("yes, i'm 18 or older")) {
+                    if (txt.includes("are you 18 or older") || txt.includes("yes, i'm 18 or older") || txt.includes("enter your date of birth")) {
+                        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
+                        const setVal = (inp, val) => {
+                            if (nativeSetter && nativeSetter.set) nativeSetter.set.call(inp, val);
+                            else inp.value = val;
+                            inp.dispatchEvent(new Event("input", { bubbles: true }));
+                            inp.dispatchEvent(new Event("change", { bubbles: true }));
+                            inp.dispatchEvent(new Event("blur", { bubbles: true }));
+                        };
                         const inputs = Array.from(document.querySelectorAll("input"));
                         for (const inp of inputs) {
                             const ph = (inp.placeholder || "").toLowerCase();
+                            const name = (inp.name || "").toLowerCase();
+                            const id = (inp.id || "").toLowerCase();
+                            const hint = ph + " " + name + " " + id;
                             if (!inp.value) {
-                                if (ph === "mm" || ph.includes("month")) inp.value = "01";
-                                else if (ph === "dd" || ph.includes("day")) inp.value = "01";
-                                else if (ph === "yyyy" || ph.includes("year")) inp.value = "1995";
+                                if (ph === "mm" || hint.includes("month")) setVal(inp, "01");
+                                else if (ph === "dd" || hint.includes("day")) setVal(inp, "01");
+                                else if (ph === "yyyy" || hint.includes("year")) setVal(inp, "1995");
                             }
                         }
-                        const btn = Array.from(document.querySelectorAll("button, a")).find(b =>
-                            (b.innerText || "").toLowerCase().includes("yes, i'm 18")
-                        );
+                        const btn = Array.from(document.querySelectorAll("button, a, input[type='submit']")).find(b => {
+                            const t = (b.innerText || b.value || "").toLowerCase().trim();
+                            return t.includes("yes, i'm 18") || t.includes("yes, i am 18") || t.includes("i am 18") || t.includes("i'm 18 or older");
+                        });
                         if (btn) { btn.click(); return "clicked"; }
                     }
                     return "none";
                 })();
-            """)
+            """) as? String) ?? "none"
+            if gateAction == "clicked" {
+                try? await Task.sleep(for: .milliseconds(1200))
+            }
             var html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
             let lower = html.lowercased()
             let isChallenge = lower.contains("just a moment")

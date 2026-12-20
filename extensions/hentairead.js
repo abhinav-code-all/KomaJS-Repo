@@ -1,7 +1,6 @@
 
     const BASE = "https://hentairead.com";
-    const FALLBACK_BASE = "https://hentairead.io";
-    const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
+    const HEADERS = JSON.stringify({ "Referer": BASE + "/", "Origin": BASE });
 
     function getFilterSchema() {
         return JSON.stringify({
@@ -191,35 +190,49 @@
         return parsed;
     }
 
+    function stripTagCount(raw) {
+        return String(raw || "").replace(/\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$/, "").trim();
+    }
+
+    function fetchTagDirectory(page) {
+        const url = `${BASE}/hentai/page/${page || 1}/`;
+        const html = httpGet(url, HEADERS);
+        const els = JSON.parse(htmlSelect(html, "a[href*='/hentai/tag/'], a[href*='/tag/']") || "[]");
+        const tags = Array.from(new Set(els.map(e => stripTagCount(e.text)).filter(t => t.length > 1 && t.length < 40)));
+        return JSON.stringify(tags);
+    }
+
     function getPopular(page) {
-        const primary = fetchCards(`${BASE}/hentai-list/all/any/all/most-popular/${page}/`);
+        const primary = fetchCards(`${BASE}/hentai/page/${page}/?sortby=all_time_views&order=desc`);
         if (primary !== "[]") return primary;
-        const alt = fetchCards(`${BASE}/top-hentai/?page=${page}`);
-        if (alt !== "[]") return alt;
-        return fetchCards(`${FALLBACK_BASE}/manga/page/${page}/?m_orderby=views`);
+        const daily = fetchCards(`${BASE}/hentai/page/${page}/?sortby=daily_top&order=desc`);
+        if (daily !== "[]") return daily;
+        return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=views`);
     }
     function getLatest(page) {
-        const primary = fetchCards(`${BASE}/hentai-list/all/any/all/last-updated/${page}/`);
+        const primary = fetchCards(`${BASE}/hentai/page/${page}/?sortby=new&order=desc`);
         if (primary !== "[]") return primary;
-        const alt = fetchCards(`${BASE}/hentai-list/?page=${page}&sort=new`);
-        if (alt !== "[]") return alt;
-        return fetchCards(`${FALLBACK_BASE}/manga/page/${page}/?m_orderby=latest`);
+        return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=latest`);
     }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
+        let sortby = "all_time_views";
+        if (f.sort === "Latest") sortby = "new";
+        else if (f.popularWindow === "Today") sortby = "daily_top";
+        else if (f.popularWindow === "Week") sortby = "weekly_top";
         const order = f.sort === "Latest" ? "latest" : "views";
         const q = [f.tags, f.artist, f.group].filter(Boolean).join(" ").trim();
-        if (q) return fetchCards(`${BASE}/page/${page}/?s=${encodeURIComponent(q)}&post_type=wp-manga&m_orderby=${order}`);
+        if (q) return fetchCards(`${BASE}/hentai/page/${page}/?s=${encodeURIComponent(q)}&sortby=${sortby}&order=desc`);
         if (Array.isArray(f.genres) && f.genres.length > 0) {
             const slug = f.genres[0].toLowerCase().replace(/\s+/g, "-");
-            return fetchCards(`${BASE}/manga-genre/${slug}/page/${page}/?m_orderby=${order}`);
+            return fetchCards(`${BASE}/hentai/tag/${slug}/page/${page}/?sortby=${sortby}&order=desc`);
         }
-        return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=${order}`);
+        return fetchCards(`${BASE}/hentai/page/${page}/?sortby=${sortby}&order=desc`);
     }
 
     function search(query, page) {
-        return fetchCards(`${BASE}/page/${page}/?s=${encodeURIComponent(query)}&post_type=wp-manga`);
+        return fetchCards(`${BASE}/hentai/page/${page}/?s=${encodeURIComponent(query)}&post_type=wp-manga`);
     }
 
     function getMangaDetails(id) {
@@ -231,17 +244,24 @@
             titles = JSON.parse(htmlSelect(html, "h1") || "[]");
         }
         const covers = JSON.parse(htmlSelect(html, "div.summary_image img, main img") || "[]");
-        const artists = JSON.parse(htmlSelect(html, "a[href*='/artist/'], a[href*='/author/']") || "[]");
-        const tags = JSON.parse(htmlSelect(html, "a[href*='/genre/'], a[href*='/tag/'], div.genres-content a") || "[]");
+        const artistEls = JSON.parse(htmlSelect(html, "a[href*='/artist/'], a[href*='/author/']") || "[]");
+        const groupEls = JSON.parse(htmlSelect(html, "a[href*='/group/'], a[href*='/circle/']") || "[]");
+        const tagEls = JSON.parse(htmlSelect(html, "a[href*='/genre/'], a[href*='/tag/'], div.genres-content a") || "[]");
         const descs = JSON.parse(htmlSelect(html, "div.summary__content p, div.description-summary p") || "[]");
+        const artists = Array.from(new Set(artistEls.map(a => stripTagCount(a.text)).filter(Boolean)));
+        const groups = Array.from(new Set(groupEls.map(g => stripTagCount(g.text)).filter(Boolean)));
+        const tags = Array.from(new Set(tagEls.map(t => stripTagCount(t.text)).filter(Boolean)));
         return JSON.stringify({
             id: url,
             title: titles.length > 0 ? titles[0].text.trim() : "Series",
             coverURL: covers.length > 0 ? pickSrc(covers[0]) : null,
-            author: artists.length > 0 ? artists[0].text.trim() : null,
+            author: artists.length > 0 ? artists[0] : null,
+            artists: artists,
+            groups: groups,
             status: null,
             summary: descs.map(d => d.text.trim()).filter(Boolean).join("\n"),
-            genres: Array.from(new Set(tags.map(t => t.text.trim()).filter(Boolean)))
+            genres: tags,
+            tags: tags
         });
     }
 

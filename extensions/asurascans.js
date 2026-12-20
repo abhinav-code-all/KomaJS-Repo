@@ -13,13 +13,9 @@
                 "Harem", "Yuri", "Yaoi", "Tragedy", "Office Workers"
             ],
             themes: [
-                "Isekai", "Murim", "Regression", "Reincarnation", "System",
-                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
-                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
-                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
-                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
-                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
-                "Action", "Adventure", "Fantasy"
+                "Academy", "Demons", "Magic", "Monsters", "Murim",
+                "Office Workers", "Regression", "Reincarnation", "System",
+                "Time Travel", "Tower/Dungeon"
             ],
             types: ["All", "Manhwa", "Manga", "Manhua", "Comic"],
             statuses: ["Any", "Ongoing", "Completed", "Hiatus"],

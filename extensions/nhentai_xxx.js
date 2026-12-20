@@ -232,6 +232,14 @@
         return parts.join(" ").trim() || "english";
     }
 
+    function fetchTagDirectory(page) {
+        const url = `${BASE}/tags/popular/?page=${page || 1}`;
+        const html = httpGet(url, HEADERS);
+        const els = JSON.parse(htmlSelect(html, "a[href*='/tag/'] span.name, a[href*='/tag/']") || "[]");
+        const tags = Array.from(new Set(els.map(e => (e.text || "").replace(/\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$/, "").trim()).filter(t => t.length > 1 && t.length < 40)));
+        return JSON.stringify(tags);
+    }
+
     function getPopular(page) { return fetchCards(`${BASE}/search/?q=english&sort=popular&page=${page}`); }
     function getLatest(page) { return fetchCards(`${BASE}/search/?q=english&sort=date&page=${page}`); }
 

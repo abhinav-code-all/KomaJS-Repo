@@ -6,22 +6,17 @@
     function getFilterSchema() {
         return JSON.stringify({
             genres: [
-                "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
-                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
-                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
-                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
-                "Historical", "Josei", "Mature", "Mecha", "Seinen", "Shoujo",
-                "Shounen", "Smut", "Yaoi", "Yuri", "Harem", "Doujinshi",
-                "Romance", "School Life", "Academy", "Monsters", "Demons",
-                "Magic", "Time Travel", "Reincarnation", "Regeneration"
+                "Action", "Adventure", "Comedy", "Doujinshi", "Drama", "Ecchi",
+                "Fantasy", "Harem", "Historical", "Horror", "Isekai", "Josei",
+                "Martial Arts", "Mature", "Mecha", "Mystery", "Psychological",
+                "Romance", "School Life", "Sci-Fi", "Seinen", "Shoujo",
+                "Shounen", "Slice of Life", "Smut", "Sports", "Supernatural",
+                "Thriller", "Tragedy", "Yaoi", "Yuri"
             ],
             themes: [
-                "Isekai", "Reincarnation", "Regression", "System",
-                "Academy", "Magic", "Monsters", "Demons", "Time Travel",
-                "School Life", "Fantasy", "Mystery", "Psychological",
-                "Romance", "Sci-Fi", "Adventure", "Tragedy", "Horror",
-                "Thriller", "Supernatural", "Action", "Comedy", "Drama",
-                "Historical", "Office Workers", "Sports", "Murim"
+                "Academy", "Demons", "Magic", "Monsters", "Murim",
+                "Office Workers", "Regression", "Reincarnation", "System",
+                "Time Travel", "Tower/Dungeon"
             ],
             types: ["All", "Manga", "Manhwa", "Manhua", "Webtoon", "Doujinshi", "One-shot"],
             statuses: ["Any", "Ongoing", "Completed"],
@@ -74,17 +69,17 @@
     }
 
     function fetchList(url) {
+        // Fast pass: try HTTP GET on all mirrors first (avoids 3x 12s WebView hangs)
         for (const mirror of MIRRORS) {
             const candidate = url.replace(BASE, mirror);
             const hdrs = JSON.stringify({ "Referer": mirror + "/" });
-            let html = httpGet(candidate, hdrs);
-            let parsed = parseList(html);
-            if (parsed !== "[]") return parsed;
-            html = webViewGet(candidate);
-            parsed = parseList(html);
+            const html = httpGet(candidate, hdrs);
+            const parsed = parseList(html);
             if (parsed !== "[]") return parsed;
         }
-        return "[]";
+        // Single WebView fallback on primary mirror only
+        const wvHtml = webViewGet(url, 8);
+        return parseList(wvHtml);
     }
 
     function getPopular(page) {
