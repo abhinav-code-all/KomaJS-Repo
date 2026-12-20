@@ -1872,13 +1872,13 @@ public enum BuiltInExtensions {
 
     // MARK: - 9. Hitomi (18+ Built-in — Live hitomi.la / hitomi.bio)
     private static let hitomiScript = #"""
-// @id org.hitomi.en
-// @name Hitomi
-// @version 1.1.0
-// @language en
-// @baseURL https://hitomi.la
-// @iconURL https://hitomi.la/favicon.ico
-// @nsfw true
+    // @id org.hitomi.en
+    // @name Hitomi
+    // @version 1.1.0
+    // @language en
+    // @baseURL https://hitomi.la
+    // @iconURL https://hitomi.la/favicon.ico
+    // @nsfw true
     const BASE = "https://hitomi.la";
     const LTN = "https://ltn.gold-usergeneratedcontent.net";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/", "Accept": "application/json,text/html" });
