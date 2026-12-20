@@ -18,7 +18,7 @@ on:
 
 env:
   MACOS_VERSION: '14.0'
-  SWIFT_VERSION: '6.0'
+  SWIFT_VERSION: '6.0.3'
   XCODE_VERSION: '15.0'
 
 jobs:
@@ -33,7 +33,7 @@ jobs:
         lfs: true
 
     - name: Set up Swift
-      uses: swift-actions/setup-swift@v1
+      uses: swift-actions/setup-swift@v3
       with:
         swift-version: ${{ env.SWIFT_VERSION }}
 
@@ -62,7 +62,7 @@ jobs:
         fetch-depth: 0
 
     - name: Set up Swift
-      uses: swift-actions/setup-swift@v1
+      uses: swift-actions/setup-swift@v3
       with:
         swift-version: ${{ env.SWIFT_VERSION }}
 
