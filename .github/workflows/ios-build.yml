@@ -14,7 +14,7 @@ on:
       configuration:
         description: 'Build configuration'
         required: false
-        default: 'Debug'
+        default: 'debug'
 
 env:
   MACOS_VERSION: '14.0'
@@ -44,7 +44,7 @@ jobs:
     - name: Swift Package Manager Build
       run: |
         swift build \
-          --configuration ${{ github.event.inputs.configuration || 'Debug' }}
+          --configuration ${{ github.event.inputs.configuration || 'debug' }}
 
     - name: List build products
       run: |
@@ -72,7 +72,7 @@ jobs:
     - name: Run tests
       run: |
         swift test \
-          --configuration Debug
+          --configuration debug
 
   archive:
     needs: build
@@ -94,7 +94,7 @@ jobs:
     - name: Build for Archive
       run: |
         swift build \
-          --configuration Release
+          --configuration release
 
     - name: Create Archive
       run: |
