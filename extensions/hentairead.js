@@ -1,0 +1,160 @@
+﻿// @id org.hentairead.en
+// @name HentaiRead
+// @version 1.1.2
+// @language en
+// @baseURL https://hentairead.io
+// @iconURL https://hentairead.io/favicon.ico
+// @nsfw true
+    const BASE = "https://hentairead.io";
+    const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
+
+    function getFilterSchema() {
+        return JSON.stringify({
+            genres: ["Hentai", "Drama", "Fantasy", "Manhwa", "Mature", "Romance", "Big Breasts", "Milf", "Incest", "Uncensored", "School Life", "Harem", "Yuri", "Yaoi"],
+            themes: ["Isekai", "Elf", "Demons", "Monster Girl", "Maid", "Cosplay", "Office Workers"],
+            types: ["All", "Doujinshi", "Manga", "Manhwa", "One-shot"],
+            statuses: ["Any", "Ongoing", "Completed"],
+            sorts: ["Popular", "Latest"],
+            languages: ["English", "Japanese", "Chinese", "Korean", "Translated", "All"],
+            popularWindows: ["All-Time", "Today", "Week"],
+            isDoujinshiSource: true
+        });
+    }
+
+    function absUrl(u) {
+        if (!u) return null;
+        if (u.startsWith("http")) return u;
+        return u.startsWith("/") ? BASE + u : BASE + "/" + u;
+    }
+
+    function pickSrc(img) {
+        if (!img || !img.attrs) return null;
+        const c = [img.attrs["data-src"], img.attrs["data-lazy-src"], img.attrs.src];
+        for (const x of c) {
+            if (x && !x.startsWith("data:") && x.trim().length > 0) return absUrl(x.trim());
+        }
+        return null;
+    }
+
+    function parseCards(html) {
+        if (!html) return "[]";
+        const links = JSON.parse(htmlSelect(html, "a[href*='/manga/'], a[href*='/hentai/'], div.item a, div.page-item-detail a") || "[]");
+        const seen = {};
+        const items = [];
+        for (const el of links) {
+            const rawHref = (el.attrs && el.attrs.href) || "";
+            if (!rawHref || rawHref.includes("/page/") || rawHref.includes("/tag/") || rawHref.includes("/genre/") || rawHref.includes("/chapter")) continue;
+            const cleanHref = absUrl(rawHref.split("?")[0]);
+            if (!cleanHref || seen[cleanHref]) continue;
+            const imgs = JSON.parse(htmlSelect(el.html, "img") || "[]");
+            if (imgs.length === 0) continue;
+            const cover = pickSrc(imgs[0]);
+            if (!cover || cover.includes("logo")) continue;
+            const title = (el.attrs.title || imgs[0].attrs.alt || el.text || "").trim();
+            if (!title) continue;
+            seen[cleanHref] = true;
+            items.push({ id: cleanHref, title: title, coverURL: cover, status: null });
+        }
+        return JSON.stringify(items);
+    }
+
+    function fetchCards(url) {
+        let html = httpGet(url, HEADERS);
+        let parsed = parseCards(html);
+        if (parsed === "[]") {
+            html = webViewGet(url);
+            parsed = parseCards(html);
+        }
+        return parsed;
+    }
+
+    function getPopular(page) { return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=views`); }
+    function getLatest(page) { return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=latest`); }
+
+    function getFiltered(filtersJSON, page) {
+        const f = JSON.parse(filtersJSON || "{}");
+        const order = f.sort === "Latest" ? "latest" : "views";
+        const q = [f.tags, f.artist, f.group].filter(Boolean).join(" ").trim();
+        if (q) return fetchCards(`${BASE}/page/${page}/?s=${encodeURIComponent(q)}&post_type=wp-manga&m_orderby=${order}`);
+        if (Array.isArray(f.genres) && f.genres.length > 0) {
+            const slug = f.genres[0].toLowerCase().replace(/\s+/g, "-");
+            return fetchCards(`${BASE}/manga-genre/${slug}/page/${page}/?m_orderby=${order}`);
+        }
+        return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=${order}`);
+    }
+
+    function search(query, page) {
+        return fetchCards(`${BASE}/page/${page}/?s=${encodeURIComponent(query)}&post_type=wp-manga`);
+    }
+
+    function getMangaDetails(id) {
+        const url = absUrl(id);
+        let html = httpGet(url, HEADERS);
+        let titles = JSON.parse(htmlSelect(html, "h1, div.post-title h1") || "[]");
+        if (titles.length === 0) {
+            html = webViewGet(url);
+            titles = JSON.parse(htmlSelect(html, "h1, div.post-title h1") || "[]");
+        }
+        const covers = JSON.parse(htmlSelect(html, "div.summary_image img, main img, div.profile-manga img") || "[]");
+        const artists = JSON.parse(htmlSelect(html, "a[href*='/artist/'], a[href*='/author/']") || "[]");
+        const tags = JSON.parse(htmlSelect(html, "a[href*='/genre/'], a[href*='/tag/'], div.genres-content a") || "[]");
+        const descs = JSON.parse(htmlSelect(html, "div.summary__content p, div.description-summary p, div.summary_content p") || "[]");
+        return JSON.stringify({
+            id: url,
+            title: titles.length > 0 ? titles[0].text.trim() : "Series",
+            coverURL: covers.length > 0 ? pickSrc(covers[0]) : null,
+            author: artists.length > 0 ? artists[0].text.trim() : null,
+            status: null,
+            summary: descs.map(d => d.text.trim()).filter(Boolean).join("\n"),
+            genres: Array.from(new Set(tags.map(t => t.text.trim()).filter(Boolean)))
+        });
+    }
+
+    function getChapters(mangaId) {
+        const url = absUrl(mangaId);
+        let html = httpGet(url, HEADERS);
+        let rows = JSON.parse(htmlSelect(html, "li.wp-manga-chapter, div.chapter-item, ul.main.version-chap li") || "[]");
+        if (rows.length === 0) {
+            html = webViewGet(url);
+            rows = JSON.parse(htmlSelect(html, "li.wp-manga-chapter, div.chapter-item, ul.main.version-chap li") || "[]");
+        }
+        const chapters = [];
+        for (const row of rows) {
+            const links = JSON.parse(htmlSelect(row.html, "a") || "[]");
+            if (links.length === 0) continue;
+            const href = absUrl(links[0].attrs && links[0].attrs.href);
+            if (!href) continue;
+            const title = (links[0].text || "").trim() || "Chapter";
+            const m = title.match(/(\d+(?:\.\d+)?)/);
+            const dates = JSON.parse(htmlSelect(row.html, "span.chapter-release-date, time, i") || "[]");
+            chapters.push({
+                id: href,
+                title: title,
+                chapterNumber: m ? parseFloat(m[1]) : 1,
+                scanlator: "HentaiRead",
+                uploadedAt: dates.length > 0 ? (dates[0].text || "").trim() : null
+            });
+        }
+        if (chapters.length === 0) {
+            chapters.push({ id: url, title: "Full Gallery", chapterNumber: 1, scanlator: "HentaiRead", uploadedAt: null });
+        }
+        return JSON.stringify(chapters);
+    }
+
+    function getPages(chapterId) {
+        const url = absUrl(chapterId);
+        let html = httpGet(url, HEADERS);
+        let imgs = JSON.parse(htmlSelect(html, "div.reading-content img, img.wp-manga-chapter-img, div.page-break img") || "[]");
+        if (imgs.length === 0) {
+            html = webViewGet(url);
+            imgs = JSON.parse(htmlSelect(html, "div.reading-content img, img.wp-manga-chapter-img, div.page-break img") || "[]");
+        }
+        const pages = [];
+        let idx = 0;
+        for (const img of imgs) {
+            const src = pickSrc(img);
+            if (!src || src.includes("logo") || src.includes("banner")) continue;
+            pages.push({ index: idx++, imageURL: src, headers: { "Referer": BASE + "/" } });
+        }
+        return JSON.stringify(pages);
+    }
