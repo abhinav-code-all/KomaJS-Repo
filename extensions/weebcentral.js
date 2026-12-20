@@ -1,18 +1,28 @@
-﻿// @id org.weebcentral.en
-// @name WeebCentral
-// @version 1.0.1
-// @language en
-// @baseURL https://weebcentral.com
-// @iconURL https://weebcentral.com/favicon.ico
-// @nsfw false
+
     const BASE = "https://weebcentral.com";
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Harem", "Historical", "Horror", "Josei", "Martial Arts", "Mature", "Mecha", "Mystery", "Psychological", "Romance", "Sci-Fi", "Seinen", "Shoujo", "Shounen", "Slice of Life", "Sports", "Supernatural", "Tragedy"],
-            types: ["All", "Manga", "Manhwa", "Manhua", "One-shot"],
-            statuses: ["Any", "Ongoing", "Completed", "Hiatus"],
-            sorts: ["Popular", "Latest", "A-Z"]
+            genres: [
+                "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
+                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
+                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
+                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
+                "Historical", "Josei", "Mature", "Mecha", "Seinen", "Shoujo",
+                "Shounen", "Smut", "Yaoi", "Yuri", "Harem", "Doujinshi"
+            ],
+            themes: [
+                "Isekai", "Murim", "Regression", "Reincarnation", "System",
+                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
+                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
+                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
+                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
+                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
+                "Action", "Adventure", "Fantasy", "School Life", "Mystery"
+            ],
+            sorts: ["Popular", "Latest"],
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true
         });
     }
 
@@ -49,17 +59,37 @@
     function getLatest(page) { return parseCards(httpGet(`${BASE}/search/data?limit=24&offset=${(page-1)*24}&sort=Latest%20Updates&order=Descending`, null)); }
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
-        const sortMap = { "Popular": "Popularity", "Latest": "Latest%20Updates", "A-Z": "Alphabetical" };
-        let url = `${BASE}/search/data?limit=24&offset=${(page-1)*24}&sort=${sortMap[f.sort] || "Popularity"}&order=${f.sort === "A-Z" ? "Ascending" : "Descending"}`;
-        if (f.status && f.status !== "Any") url += `&included_status=${encodeURIComponent(f.status)}`;
-        if (f.type && f.type !== "All") url += `&included_type=${encodeURIComponent(f.type)}`;
-        if (Array.isArray(f.genres)) {
-            for (const g of f.genres) url += `&included_tag=${encodeURIComponent(g)}`;
+        const offset = Math.max(0, (page - 1) * 24);
+        const sortMap = { "Popular": "Popularity", "Latest": "Latest Updates", "Top Rated": "Subscribers", "A-Z": "Alphabet" };
+        const parts = [
+            "limit=24",
+            `offset=${offset}`,
+            `sort=${encodeURIComponent(sortMap[f.sort] || "Popularity")}`,
+            `order=${f.sort === "A-Z" ? "Ascending" : "Descending"}`
+        ];
+        if (f.status && f.status !== "Any") {
+            const st = f.status === "Completed" ? "Complete" : f.status;
+            parts.push(`series_status=${encodeURIComponent(st)}`);
         }
-        if (Array.isArray(f.excludedGenres)) {
-            for (const g of f.excludedGenres) url += `&excluded_tag=${encodeURIComponent(g)}`;
+        if (Array.isArray(f.types)) {
+            const incType = f.types.find(t => t && t !== "All" && !t.startsWith("Exclude:"));
+            if (incType) parts.push(`series_type=${encodeURIComponent(incType)}`);
         }
-        return parseCards(httpGet(url, null));
+        const incTags = [];
+        if (Array.isArray(f.genres)) incTags.push(...f.genres);
+        if (Array.isArray(f.themes)) incTags.push(...f.themes);
+        if (f.tags && f.tags.trim()) incTags.push(...f.tags.split(",").map(s => s.trim()).filter(Boolean));
+        for (const t of Array.from(new Set(incTags))) {
+            parts.push(`included_tag=${encodeURIComponent(t)}`);
+        }
+        const excTags = [];
+        if (Array.isArray(f.excludedGenres)) excTags.push(...f.excludedGenres);
+        if (Array.isArray(f.excludedThemes)) excTags.push(...f.excludedThemes);
+        if (f.excludeTags && f.excludeTags.trim()) excTags.push(...f.excludeTags.split(",").map(s => s.trim()).filter(Boolean));
+        for (const t of Array.from(new Set(excTags))) {
+            parts.push(`excluded_tag=${encodeURIComponent(t)}`);
+        }
+        return parseCards(httpGet(`${BASE}/search/data?${parts.join("&")}`, null));
     }
     function search(query, page) { return parseCards(httpGet(`${BASE}/search/data?limit=24&offset=${(page-1)*24}&text=${encodeURIComponent(query)}`, null)); }
 

@@ -291,7 +291,7 @@ public actor ExtensionEngine {
             let genres: [String]?
         }
         let dto = try JSONDecoder().decode(JSMangaDetail.self, from: Data(raw.utf8))
-        return Manga(
+        let manga = Manga(
             id: dto.id,
             sourceId: sourceId,
             title: dto.title,
@@ -301,6 +301,29 @@ public actor ExtensionEngine {
             summary: dto.summary,
             genres: dto.genres ?? []
         )
+        // Passively learn tags/genres/artists from every opened manga
+        await LibraryStore.shared.recordLearnedFilters(
+            sourceId: sourceId,
+            tags: dto.genres ?? [],
+            artists: dto.author.map { [$0] } ?? []
+        )
+        return manga
+    }
+
+    /// Fetches a live `/tags` directory page from extensions that implement `fetchTagDirectory(page)`
+    /// and merges the discovered tags into the persistent learned filters store.
+    public func fetchTagDirectory(sourceId: String, page: Int = 1) async -> [String] {
+        guard let state = states[sourceId],
+              let fn = state.context.objectForKeyedSubscript("fetchTagDirectory"),
+              !fn.isUndefined else {
+            return []
+        }
+        guard let raw = try? await callJSONFunction(sourceId: sourceId, name: "fetchTagDirectory", args: [page]),
+              let tags = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) else {
+            return []
+        }
+        await LibraryStore.shared.recordLearnedFilters(sourceId: sourceId, tags: tags)
+        return tags
     }
 
     public func getChapters(sourceId: String, mangaId: String) async throws -> [Chapter] {

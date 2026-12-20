@@ -71,7 +71,7 @@
     {
       "id": "org.weebcentral.en",
       "name": "WeebCentral",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "language": "en",
       "baseURL": "https://weebcentral.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/weebcentral.js",
@@ -103,7 +103,7 @@
     {
       "id": "org.comix.en",
       "name": "Comix",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "language": "en",
       "baseURL": "https://comix.li",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/comix.js",
@@ -119,7 +119,7 @@
     {
       "id": "org.mangakatana.en",
       "name": "MangaKatana",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "language": "en",
       "baseURL": "https://mangakatana.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangakatana.js",
@@ -294,7 +294,7 @@
     {
       "id": "org.nhentai.en",
       "name": "NHentai",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "language": "en",
       "baseURL": "https://nhentai.net",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/nhentai.js",

@@ -94,6 +94,28 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
             guard let self, self.continuation != nil else { return }
+            // Auto-dismiss simple 18+ self-attestation age-gate modals (not CAPTCHAs)
+            _ = try? await webView.evaluateJavaScript("""
+                (function() {
+                    const txt = (document.body && document.body.innerText || "").toLowerCase();
+                    if (txt.includes("are you 18 or older") || txt.includes("yes, i'm 18 or older")) {
+                        const inputs = Array.from(document.querySelectorAll("input"));
+                        for (const inp of inputs) {
+                            const ph = (inp.placeholder || "").toLowerCase();
+                            if (!inp.value) {
+                                if (ph === "mm" || ph.includes("month")) inp.value = "01";
+                                else if (ph === "dd" || ph.includes("day")) inp.value = "01";
+                                else if (ph === "yyyy" || ph.includes("year")) inp.value = "1995";
+                            }
+                        }
+                        const btn = Array.from(document.querySelectorAll("button, a")).find(b =>
+                            (b.innerText || "").toLowerCase().includes("yes, i'm 18")
+                        );
+                        if (btn) { btn.click(); return "clicked"; }
+                    }
+                    return "none";
+                })();
+            """)
             var html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
             let lower = html.lowercased()
             let isChallenge = lower.contains("just a moment")

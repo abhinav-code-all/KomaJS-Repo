@@ -152,6 +152,29 @@
         return parseCards(html);
     }
 
+    function getMangaDetails(id) {
+        const url = absUrl(id);
+        let html = httpGet(url, JSON.stringify({ "Referer": BASE + "/" }));
+        let titles = JSON.parse(htmlSelect(html, "h1, div.comic-title h1, h2.title") || "[]");
+        if (titles.length === 0) {
+            html = webViewGet(url);
+            titles = JSON.parse(htmlSelect(html, "h1, div.comic-title h1, h2.title") || "[]");
+        }
+        const covers = JSON.parse(htmlSelect(html, "div.poster img, div.cover img, main img") || "[]");
+        const descs = JSON.parse(htmlSelect(html, "div.description, div.summary, p.synopsis, main p") || "[]");
+        const genres = JSON.parse(htmlSelect(html, "a[href*='genres='], a[href*='/genre/'], div.genres a") || "[]");
+        const authors = JSON.parse(htmlSelect(html, "a[href*='/author/'], a[href*='/artist/']") || "[]");
+        return JSON.stringify({
+            id: url,
+            title: titles.length > 0 ? titles[0].text.trim() : "Series",
+            coverURL: covers.length > 0 ? pickImgSrc(covers[0]) : null,
+            author: authors.length > 0 ? authors[0].text.trim() : null,
+            status: null,
+            summary: descs.map(d => (d.text || "").trim()).filter(Boolean).slice(0, 3).join("\n"),
+            genres: Array.from(new Set(genres.map(g => (g.text || "").trim()).filter(t => t.length > 1 && t.length < 32)))
+        });
+    }
+
     function getChapters(mangaId) {
         const url = absUrl(mangaId);
         let html = httpGet(url, JSON.stringify({ "Referer": BASE + "/" }));
@@ -176,7 +199,6 @@
                 uploadedAt: null
             });
         }
-        // Sort chapters in DESCENDING order (latest chapter at top)
         chapters.sort((a, b) => b.chapterNumber - a.chapterNumber);
         return JSON.stringify(chapters);
     }

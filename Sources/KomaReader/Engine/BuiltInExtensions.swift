@@ -1148,6 +1148,40 @@ public enum BuiltInExtensions {
 
     function getPopular(page) { return parseCards(httpGet(`${BASE}/search/data?limit=24&offset=${(page-1)*24}&sort=Popularity&order=Descending`, null)); }
     function getLatest(page) { return parseCards(httpGet(`${BASE}/search/data?limit=24&offset=${(page-1)*24}&sort=Latest%20Updates&order=Descending`, null)); }
+    function getFiltered(filtersJSON, page) {
+        const f = JSON.parse(filtersJSON || "{}");
+        const offset = Math.max(0, (page - 1) * 24);
+        const sortMap = { "Popular": "Popularity", "Latest": "Latest Updates", "Top Rated": "Subscribers", "A-Z": "Alphabet" };
+        const parts = [
+            "limit=24",
+            `offset=${offset}`,
+            `sort=${encodeURIComponent(sortMap[f.sort] || "Popularity")}`,
+            `order=${f.sort === "A-Z" ? "Ascending" : "Descending"}`
+        ];
+        if (f.status && f.status !== "Any") {
+            const st = f.status === "Completed" ? "Complete" : f.status;
+            parts.push(`series_status=${encodeURIComponent(st)}`);
+        }
+        if (Array.isArray(f.types)) {
+            const incType = f.types.find(t => t && t !== "All" && !t.startsWith("Exclude:"));
+            if (incType) parts.push(`series_type=${encodeURIComponent(incType)}`);
+        }
+        const incTags = [];
+        if (Array.isArray(f.genres)) incTags.push(...f.genres);
+        if (Array.isArray(f.themes)) incTags.push(...f.themes);
+        if (f.tags && f.tags.trim()) incTags.push(...f.tags.split(",").map(s => s.trim()).filter(Boolean));
+        for (const t of Array.from(new Set(incTags))) {
+            parts.push(`included_tag=${encodeURIComponent(t)}`);
+        }
+        const excTags = [];
+        if (Array.isArray(f.excludedGenres)) excTags.push(...f.excludedGenres);
+        if (Array.isArray(f.excludedThemes)) excTags.push(...f.excludedThemes);
+        if (f.excludeTags && f.excludeTags.trim()) excTags.push(...f.excludeTags.split(",").map(s => s.trim()).filter(Boolean));
+        for (const t of Array.from(new Set(excTags))) {
+            parts.push(`excluded_tag=${encodeURIComponent(t)}`);
+        }
+        return parseCards(httpGet(`${BASE}/search/data?${parts.join("&")}`, null));
+    }
     function search(query, page) { return parseCards(httpGet(`${BASE}/search/data?limit=24&offset=${(page-1)*24}&text=${encodeURIComponent(query)}`, null)); }
 
     function getMangaDetails(id) {
@@ -1589,6 +1623,29 @@ public enum BuiltInExtensions {
         return parseCards(html);
     }
 
+    function getMangaDetails(id) {
+        const url = absUrl(id);
+        let html = httpGet(url, JSON.stringify({ "Referer": BASE + "/" }));
+        let titles = JSON.parse(htmlSelect(html, "h1, div.comic-title h1, h2.title") || "[]");
+        if (titles.length === 0) {
+            html = webViewGet(url);
+            titles = JSON.parse(htmlSelect(html, "h1, div.comic-title h1, h2.title") || "[]");
+        }
+        const covers = JSON.parse(htmlSelect(html, "div.poster img, div.cover img, main img") || "[]");
+        const descs = JSON.parse(htmlSelect(html, "div.description, div.summary, p.synopsis, main p") || "[]");
+        const genres = JSON.parse(htmlSelect(html, "a[href*='genres='], a[href*='/genre/'], div.genres a") || "[]");
+        const authors = JSON.parse(htmlSelect(html, "a[href*='/author/'], a[href*='/artist/']") || "[]");
+        return JSON.stringify({
+            id: url,
+            title: titles.length > 0 ? titles[0].text.trim() : "Series",
+            coverURL: covers.length > 0 ? pickImgSrc(covers[0]) : null,
+            author: authors.length > 0 ? authors[0].text.trim() : null,
+            status: null,
+            summary: descs.map(d => (d.text || "").trim()).filter(Boolean).slice(0, 3).join("\\n"),
+            genres: Array.from(new Set(genres.map(g => (g.text || "").trim()).filter(t => t.length > 1 && t.length < 32)))
+        });
+    }
+
     function getChapters(mangaId) {
         const url = absUrl(mangaId);
         let html = httpGet(url, JSON.stringify({ "Referer": BASE + "/" }));
@@ -1613,7 +1670,6 @@ public enum BuiltInExtensions {
                 uploadedAt: null
             });
         }
-        // Sort chapters in DESCENDING order (latest chapter at top)
         chapters.sort((a, b) => b.chapterNumber - a.chapterNumber);
         return JSON.stringify(chapters);
     }
@@ -1709,16 +1765,29 @@ public enum BuiltInExtensions {
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
-        // MangaKatana doesn't have a direct filter API, fallback to popular/latest
-        if (Array.isArray(f.genres) && f.genres.length > 0) {
-            // Try to filter by genre on the listing pages
-            const firstGenre = f.genres[0].toLowerCase().replace(/\\s+/g, "-");
-            return fetchKatana(`${BASE}/manga/page/${page}?filter=1&include_mode=and&status=0&chapters=1&order=numc`);
+        const orderMap = { "Popular": "numc", "Latest": "latest", "Top Rated": "new", "A-Z": "az" };
+        const order = orderMap[f.sort] || "latest";
+        const parts = ["filter=1", "include_mode=or", `order=${order}`];
+        if (f.status === "Ongoing") parts.push("status=1");
+        else if (f.status === "Completed") parts.push("status=2");
+        if (f.minChapters && f.minChapters > 0) parts.push(`chapters=${f.minChapters}`);
+        const inc = [];
+        if (Array.isArray(f.genres)) inc.push(...f.genres);
+        if (Array.isArray(f.themes)) inc.push(...f.themes);
+        if (f.tags && f.tags.trim()) inc.push(...f.tags.split(",").map(s => s.trim()).filter(Boolean));
+        if (inc.length > 0) {
+            const slugs = Array.from(new Set(inc)).map(g => g.toLowerCase().replace(/\\s+/g, "-"));
+            parts.push(`include=${encodeURIComponent(slugs.join("_"))}`);
         }
-        if (Array.isArray(f.themes) && f.themes.length > 0) {
-            return fetchKatana(`${BASE}/latest/page/${page}`);
+        const exc = [];
+        if (Array.isArray(f.excludedGenres)) exc.push(...f.excludedGenres);
+        if (Array.isArray(f.excludedThemes)) exc.push(...f.excludedThemes);
+        if (f.excludeTags && f.excludeTags.trim()) exc.push(...f.excludeTags.split(",").map(s => s.trim()).filter(Boolean));
+        if (exc.length > 0) {
+            const exSlugs = Array.from(new Set(exc)).map(g => g.toLowerCase().replace(/\\s+/g, "-"));
+            parts.push(`exclude=${encodeURIComponent(exSlugs.join("_"))}`);
         }
-        return f.sort === "Latest" ? getLatest(page) : getPopular(page);
+        return fetchKatana(`${BASE}/manga/page/${page}?${parts.join("&")}`);
     }
 
     function getMangaDetails(id) {
@@ -2299,6 +2368,14 @@ public enum BuiltInExtensions {
                 status: g.num_pages ? `${g.num_pages}p` : "completed"
             };
         }));
+    }
+
+    function fetchTagDirectory(page) {
+        const url = `${BASE}/tags/popular?page=${page || 1}`;
+        const html = httpGet(url, null);
+        const els = JSON.parse(htmlSelect(html, "a[href*='/tag/'] span.name, a[href*='/tag/']") || "[]");
+        const tags = Array.from(new Set(els.map(e => (e.text || "").replace(/\\s*\\d+[kKmM]?$/, "").trim()).filter(t => t.length > 1 && t.length < 40)));
+        return JSON.stringify(tags);
     }
 
     function getPopular(page) {

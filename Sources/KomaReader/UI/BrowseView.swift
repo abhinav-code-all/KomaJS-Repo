@@ -733,9 +733,15 @@ public struct SourceFeedView: View {
                 scrollPositionTracker.updatePosition(id: mangaId, offset: offset)
                 return
             }
-            filterSchema = await ExtensionEngine.shared.getFilterSchema(sourceId: sourceId)
+            let baseSchema = await ExtensionEngine.shared.getFilterSchema(sourceId: sourceId)
+            filterSchema = await MainActor.run { LibraryStore.shared.mergedSchema(baseSchema, sourceId: sourceId) }
             await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             feedState.load(key: key, page: currentPage)
+            Task {
+                _ = await ExtensionEngine.shared.fetchTagDirectory(sourceId: sourceId, page: 1)
+                let refreshed = await MainActor.run { LibraryStore.shared.mergedSchema(baseSchema, sourceId: sourceId) }
+                await MainActor.run { filterSchema = refreshed }
+            }
         }
         .onAppear {
             // When returning from MangaDetailView, check if we need to restore state

@@ -32,6 +32,8 @@ public final class LibraryStore {
     public var pinnedSourceIds: Set<String> = [BuiltInExtensions.mangaDex.id, BuiltInExtensions.asuraScans.id]
     public var showNSFW: Bool = false
     public var autoUpdateCovers: Bool = true
+    /// Passively harvested tags/genres/themes/artists/groups persisted per sourceId.
+    public var learnedFilters: [String: LearnedFilterSet] = [:]
     /// Tracks last opened/read chapter ID per `manga.compositeKey` even if not yet in Library.
     public var lastReadChapterMap: [String: String] = [:]
     public var savedRepos: [SavedRepo] = []
@@ -41,6 +43,17 @@ public final class LibraryStore {
     private let extensionsDirURL: URL
     private let scriptsDirURL: URL
     private let reposFileURL: URL
+    private let learnedFiltersFileURL: URL
+
+    public struct LearnedFilterSet: Codable, Sendable {
+        public var tags: Set<String> = []
+        public var genres: Set<String> = []
+        public var themes: Set<String> = []
+        public var artists: Set<String> = []
+        public var groups: Set<String> = []
+
+        public init() {}
+    }
 
     private struct PersistedState: Codable {
         var library: [Manga]
@@ -82,8 +95,10 @@ public final class LibraryStore {
         self.extensionsDirURL = extDir
         self.scriptsDirURL = scriptsDir
         self.reposFileURL = extDir.appendingPathComponent("repos.json")
+        self.learnedFiltersFileURL = extDir.appendingPathComponent("learned_filters.json")
         load()
         loadSavedRepos()
+        loadLearnedFilters()
     }
 
     public func bootstrapExtensions() async {
@@ -130,6 +145,71 @@ public final class LibraryStore {
             library[idx].coverURL = trimmed
             save()
         }
+    }
+
+    public func recordLearnedFilters(
+        sourceId: String,
+        tags: [String] = [],
+        genres: [String] = [],
+        themes: [String] = [],
+        artists: [String] = [],
+        groups: [String] = []
+    ) {
+        var set = learnedFilters[sourceId] ?? LearnedFilterSet()
+        let clean: ([String]) -> [String] = { list in
+            list.map {
+                $0.replacingOccurrences(of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#, with: "", options: .regularExpression)
+                  .trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { $0.count > 1 && $0.count < 48 }
+        }
+        let prevCount = set.tags.count + set.genres.count + set.themes.count + set.artists.count + set.groups.count
+        set.tags.formUnion(clean(tags))
+        set.genres.formUnion(clean(genres))
+        set.themes.formUnion(clean(themes))
+        set.artists.formUnion(clean(artists))
+        set.groups.formUnion(clean(groups))
+        let newCount = set.tags.count + set.genres.count + set.themes.count + set.artists.count + set.groups.count
+        if newCount > prevCount {
+            learnedFilters[sourceId] = set
+            saveLearnedFilters()
+        }
+    }
+
+    public func mergedSchema(_ base: ExtensionFilterSchema, sourceId: String) -> ExtensionFilterSchema {
+        guard let learned = learnedFilters[sourceId] else { return base }
+        var out = base
+        if !learned.tags.isEmpty {
+            out.tags = Array(Set((out.tags ?? []) + Array(learned.tags))).sorted()
+        }
+        if !out.isDoujinshiSource {
+            if !learned.genres.isEmpty {
+                out.genres = Array(Set((out.genres ?? []) + Array(learned.genres))).sorted()
+            }
+            if !learned.themes.isEmpty {
+                out.themes = Array(Set((out.themes ?? []) + Array(learned.themes))).sorted()
+            }
+        }
+        if !learned.artists.isEmpty {
+            out.artists = Array(Set((out.artists ?? []) + Array(learned.artists))).sorted()
+        }
+        if !learned.groups.isEmpty {
+            out.groups = Array(Set((out.groups ?? []) + Array(learned.groups))).sorted()
+        }
+        return out
+    }
+
+    private func saveLearnedFilters() {
+        if let data = try? JSONEncoder().encode(learnedFilters) {
+            try? data.write(to: learnedFiltersFileURL, options: .atomic)
+        }
+    }
+
+    private func loadLearnedFilters() {
+        guard let data = try? Data(contentsOf: learnedFiltersFileURL),
+              let decoded = try? JSONDecoder().decode([String: LearnedFilterSet].self, from: data) else {
+            return
+        }
+        self.learnedFilters = decoded
     }
 
     public func isInLibrary(_ manga: Manga) -> Bool {
