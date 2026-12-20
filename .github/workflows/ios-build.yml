@@ -44,7 +44,7 @@ jobs:
     - name: Swift Package Manager Build
       run: |
         swift build \
-          --build-configuration ${{ github.event.inputs.configuration || 'Debug' }}
+          --configuration ${{ github.event.inputs.configuration || 'Debug' }}
 
     - name: List build products
       run: |
@@ -72,7 +72,7 @@ jobs:
     - name: Run tests
       run: |
         swift test \
-          --build-configuration Debug
+          --configuration Debug
 
   archive:
     needs: build
@@ -94,7 +94,7 @@ jobs:
     - name: Build for Archive
       run: |
         swift build \
-          --build-configuration Release
+          --configuration Release
 
     - name: Create Archive
       run: |
