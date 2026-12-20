@@ -291,12 +291,10 @@ struct TagRow: View {
     }
 
     private func handleTap() {
+        // Tapping an included/unselected row toggles Include <-> Off (never jumps to Exclude).
+        // Exclude is controlled explicitly by the minus button.
         if isIncluded {
-            // Cycle: Include -> Exclude -> None
             includedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
-            excludedTags.append(tag)
-        } else if isExcluded {
-            excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
         } else {
             excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
             includedTags.append(tag)

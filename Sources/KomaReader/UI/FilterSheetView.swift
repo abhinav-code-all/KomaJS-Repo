@@ -4,6 +4,7 @@ import SwiftUI
 /// chip-based active filter overview, and live autocomplete + "Did you mean?" suggestions.
 struct EnhancedFilterSheetView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(LibraryStore.self) private var store
     let schema: ExtensionFilterSchema
     @Binding var selection: FilterSelection
     let onApply: () -> Void
@@ -289,7 +290,8 @@ struct EnhancedFilterSheetView: View {
     }
 
     private var languageStatusSection: some View {
-        Section("Language & Status") {
+        @Bindable var bindableStore = store
+        return Section("Language, Status & Content") {
             Picker("Language", selection: $selection.language) {
                 ForEach(schema.languages ?? ExtensionFilterSchema.defaultLanguages, id: \.self) { lang in
                     Text(lang).tag(lang)
@@ -303,6 +305,12 @@ struct EnhancedFilterSheetView: View {
                 }
             }
             .pickerStyle(.menu)
+
+            Toggle("Include NSFW / 18+ Content", isOn: $bindableStore.showNSFW)
+                .onChange(of: store.showNSFW) { _, newValue in
+                    UserDefaults.standard.set(newValue, forKey: "koma.nsfw.enabled")
+                    store.save()
+                }
         }
     }
 

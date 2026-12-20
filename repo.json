@@ -5,7 +5,7 @@
     {
       "id": "org.mangadex.en",
       "name": "MangaDex",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "language": "en",
       "baseURL": "https://api.mangadex.org",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangadex.js",
@@ -39,7 +39,7 @@
     {
       "id": "org.mangapill.en",
       "name": "MangaPill",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "language": "en",
       "baseURL": "https://mangapill.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangapill.js",

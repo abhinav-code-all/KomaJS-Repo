@@ -94,8 +94,25 @@ public struct MangaDetailView: View {
                 actionBar
                     .padding(.horizontal)
 
+                if let summary = manga.summary, !summary.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(summary)
+                            .font(.footnote)
+                            .lineSpacing(4)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(isSummaryExpanded ? nil : 4)
+                        Button(isSummaryExpanded ? "Show Less" : "Read More") {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                                isSummaryExpanded.toggle()
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .padding(.horizontal)
+                }
+
                 if !manga.genres.isEmpty {
-                    let uniqueTags = Array(NSOrderedSet(array: manga.genres).compactMap { $0 as? String })
+                    let uniqueTags = Array(NSOrderedSet(array: manga.genres.map { Self.stripTrailingTagCount($0) }.filter { !$0.isEmpty }).compactMap { $0 as? String })
                     let visibleTags = isTagsExpanded ? uniqueTags : Array(uniqueTags.prefix(12))
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -136,23 +153,6 @@ public struct MangaDetailView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                    }
-                    .padding(.horizontal)
-                }
-
-                if let summary = manga.summary, !summary.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(summary)
-                            .font(.footnote)
-                            .lineSpacing(4)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(isSummaryExpanded ? nil : 4)
-                        Button(isSummaryExpanded ? "Show Less" : "Read More") {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
-                                isSummaryExpanded.toggle()
-                            }
-                        }
-                        .font(.caption.weight(.semibold))
                     }
                     .padding(.horizontal)
                 }
@@ -643,6 +643,18 @@ public struct MangaDetailView: View {
                 }
             }
         }
+    }
+
+    private static func stripTrailingTagCount(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        // Remove trailing counts like "12345", "45K", "(12.3K)", "1,234"
+        let cleaned = trimmed.replacingOccurrences(
+            of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#,
+            with: "",
+            options: .regularExpression
+        )
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func relativeDateLabel(from raw: String) -> String {

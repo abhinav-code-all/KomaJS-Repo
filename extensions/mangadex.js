@@ -1,10 +1,4 @@
-﻿// @id org.mangadex.en
-// @name MangaDex
-// @version 1.3.0
-// @language en
-// @baseURL https://api.mangadex.org
-// @iconURL https://mangadex.org/favicon.ico
-// @nsfw false
+
     const API = "https://api.mangadex.org";
     const HEADERS = JSON.stringify({
         "Accept": "application/json",
@@ -37,6 +31,16 @@
     function getFilterSchema() {
         return JSON.stringify({
             genres: Object.keys(TAG_MAP),
+            themes: [
+                "Isekai", "Murim", "Regression", "Reincarnation", "System",
+                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
+                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
+                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
+                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
+                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
+                "Action", "Adventure", "Fantasy", "Mystery", "Psychological"
+            ],
+            types: ["All", "Manga", "Manhwa", "Manhua", "Doujinshi", "One-shot", "Webtoon"],
             statuses: ["Any", "Ongoing", "Completed", "Hiatus"],
             sorts: ["Popular", "Latest", "Top Rated", "A-Z"]
         });
@@ -103,6 +107,7 @@
             parts.push(`title=${encodeURIComponent(queryText.trim())}`);
         }
         const sort = (filters && filters.sort) || "Popular";
+        parts.push("hasAvailableChapters=true");
         if (sort === "Latest") {
             parts.push("order%5BlatestUploadedChapter%5D=desc");
         } else if (sort === "Top Rated") {
@@ -117,34 +122,36 @@
         if (filters && filters.status && filters.status !== "Any") {
             parts.push(`status%5B%5D=${filters.status.toLowerCase()}`);
         }
-        if (filters && Array.isArray(filters.genres)) {
-            for (const g of filters.genres) {
-                if (TAG_MAP[g]) {
-                    parts.push(`includedTags%5B%5D=${TAG_MAP[g]}`);
-                }
-            }
+        // Case-insensitive lookup helper so lowercase chips/search tokens always resolve to UUIDs
+        const lowerMap = {};
+        for (const k of Object.keys(TAG_MAP)) lowerMap[k.toLowerCase()] = TAG_MAP[k];
+        const incUUIDs = new Set();
+        const addInc = (name) => {
+            if (!name) return;
+            const u = TAG_MAP[name] || lowerMap[String(name).trim().toLowerCase()];
+            if (u) incUUIDs.add(u);
+        };
+        if (filters && Array.isArray(filters.genres)) filters.genres.forEach(addInc);
+        if (filters && Array.isArray(filters.themes)) filters.themes.forEach(addInc);
+        if (filters && typeof filters.tags === "string" && filters.tags.trim()) {
+            filters.tags.split(",").forEach(t => addInc(t.trim()));
         }
-        if (filters && Array.isArray(filters.themes)) {
-            for (const t of filters.themes) {
-                if (TAG_MAP[t]) {
-                    parts.push(`includedTags%5B%5D=${TAG_MAP[t]}`);
-                }
-            }
+        for (const u of incUUIDs) parts.push(`includedTags%5B%5D=${u}`);
+        if (incUUIDs.size > 1) parts.push("includedTagsMode=OR");
+
+        const excUUIDs = new Set();
+        const addExc = (name) => {
+            if (!name) return;
+            const u = TAG_MAP[name] || lowerMap[String(name).trim().toLowerCase()];
+            if (u) excUUIDs.add(u);
+        };
+        if (filters && Array.isArray(filters.excludedGenres)) filters.excludedGenres.forEach(addExc);
+        if (filters && Array.isArray(filters.excludedThemes)) filters.excludedThemes.forEach(addExc);
+        if (filters && typeof filters.excludeTags === "string" && filters.excludeTags.trim()) {
+            filters.excludeTags.split(",").forEach(t => addExc(t.trim()));
         }
-        if (filters && Array.isArray(filters.excludedGenres)) {
-            for (const g of filters.excludedGenres) {
-                if (TAG_MAP[g]) {
-                    parts.push(`excludedTags%5B%5D=${TAG_MAP[g]}`);
-                }
-            }
-        }
-        if (filters && Array.isArray(filters.excludedThemes)) {
-            for (const t of filters.excludedThemes) {
-                if (TAG_MAP[t]) {
-                    parts.push(`excludedTags%5B%5D=${TAG_MAP[t]}`);
-                }
-            }
-        }
+        for (const u of excUUIDs) parts.push(`excludedTags%5B%5D=${u}`);
+        if (excUUIDs.size > 0) parts.push("excludedTagsMode=OR");
         return `${API}/manga?${parts.join("&")}`;
     }
 

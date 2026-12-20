@@ -100,14 +100,19 @@
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
         let url = `${BASE}/search?page=${page}`;
+        const statusMap = { "Ongoing": "publishing", "Completed": "finished", "Hiatus": "on hiatus" };
+        if (f.status && statusMap[f.status]) {
+            url += `&status=${encodeURIComponent(statusMap[f.status])}`;
+        }
         if (f.types && Array.isArray(f.types) && f.types.length > 0) {
-            f.types.forEach(t => url += `&type=${encodeURIComponent(t.toLowerCase())}`);
+            const firstType = f.types.find(t => t && t !== "All" && !t.startsWith("Exclude:"));
+            if (firstType) url += `&type=${encodeURIComponent(firstType.toLowerCase())}`;
         }
         if (Array.isArray(f.genres)) {
-            f.genres.forEach(g => url += `&genre=${encodeURIComponent(g)}`);
+            f.genres.forEach(g => url += `&genre=${encodeURIComponent(g.trim().toLowerCase().replace(/\s+/g, "-"))}`);
         }
         if (Array.isArray(f.themes)) {
-            f.themes.forEach(t => url += `&theme=${encodeURIComponent(t)}`);
+            f.themes.forEach(t => url += `&genre=${encodeURIComponent(t.trim().toLowerCase().replace(/\s+/g, "-"))}`);
         }
         return parseList(httpGet(url, HEADERS));
     }
