@@ -1,0 +1,28 @@
+# Build directories
+.build/
+.bsp/
+
+# Swift packages checkouts
+.build/checkouts/
+.packages/
+
+# Xcode
+*.xcodeproj/xcshareddata/Workspace.xcsettings
+*.xcodeproj/xcshareddata/
+*.xcuserdatad/
+*.xcscmblueprint
+*.xcresult
+
+# Derived data
+DerivedData/
+
+# Playgrounds
+*.playground
+
+# Mach-O
+*.o
+*.obj
+
+# OS files
+.DS_Store
+Thumbs.db

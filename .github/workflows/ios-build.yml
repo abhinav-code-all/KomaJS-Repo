@@ -1,0 +1,113 @@
+name: iOS Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      scheme:
+        description: 'Build scheme'
+        required: false
+        default: 'KomaReader'
+      configuration:
+        description: 'Build configuration'
+        required: false
+        default: 'Debug'
+
+env:
+  MACOS_VERSION: '14.0'
+  SWIFT_VERSION: '6.0'
+  XCODE_VERSION: '15.0'
+
+jobs:
+  build:
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        lfs: true
+
+    - name: Set up Swift
+      uses: swift-actions/setup-swift@v1
+      with:
+        swift-version: ${{ env.SWIFT_VERSION }}
+
+    - name: Resolve Swift package dependencies
+      run: |
+        swift package resolve
+
+    - name: Swift Package Manager Build
+      run: |
+        swift build \
+          --build-configuration ${{ github.event.inputs.configuration || 'Debug' }}
+
+    - name: List build products
+      run: |
+        echo "Build completed successfully"
+        ls -la .build/release/ 2>/dev/null || echo "Build output directory"
+        
+  test:
+    needs: build
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Set up Swift
+      uses: swift-actions/setup-swift@v1
+      with:
+        swift-version: ${{ env.SWIFT_VERSION }}
+
+    - name: Resolve dependencies
+      run: swift package resolve
+
+    - name: Run tests
+      run: |
+        swift test \
+          --build-configuration Debug
+
+  archive:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        lfs: true
+
+    - name: Set up Xcode
+      uses: maxim-lobanov/setup-xcode@v1
+      with:
+        xcode-version: ${{ env.XCODE_VERSION }}
+
+    - name: Build for Archive
+      run: |
+        swift build \
+          --build-configuration Release
+
+    - name: Create Archive
+      run: |
+        xcodebuild archive \
+          -scheme KomaReader \
+          -configuration Release \
+          -archivePath ${{ github.workspace }}/KomaReader.xcarchive \
+          -sdk iphoneos \
+          SKIP_INSTALL=NO
+
+    - name: Upload Build Artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: KomaReader-Build
+        path: .build/release/
+      retention-days: 30
