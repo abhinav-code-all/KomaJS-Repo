@@ -183,7 +183,7 @@ public final class PageImageCache {
         case "org.hentai2read.en":
             return ["Referer": "https://hentai2read.com/", "Origin": "https://hentai2read.com"]
         case "org.hentairead.en":
-            return ["Referer": "https://hentairead.io/", "Origin": "https://hentairead.io"]
+            return ["Referer": "https://hentairead.com/", "Origin": "https://hentairead.com"]
         case "org.threehentai.en":
             return ["Referer": "https://3hentai.net/", "Origin": "https://3hentai.net"]
         case "org.nhentaixxx.en":

@@ -34,7 +34,7 @@ public enum BuiltInExtensions {
     public static let asuraScans = ExtensionSource(
         id: "org.asurascans.en",
         name: "Asura Scans (Built-in)",
-        version: "1.5.2",
+        version: "1.5.3",
         language: "en",
         baseURL: "https://asurascans.com",
         script: asuraScansScript,
@@ -46,7 +46,7 @@ public enum BuiltInExtensions {
     public static let mangaPill = ExtensionSource(
         id: "org.mangapill.en",
         name: "MangaPill (Built-in)",
-        version: "1.3.1",
+        version: "1.3.2",
         language: "en",
         baseURL: "https://mangapill.com",
         script: mangaPillScript,
@@ -58,7 +58,7 @@ public enum BuiltInExtensions {
     public static let mangaBuddy = ExtensionSource(
         id: "org.mangabuddy.en",
         name: "MangaBuddy (Built-in)",
-        version: "1.1.1",
+        version: "1.1.2",
         language: "en",
         baseURL: "https://mangabuddy.com",
         script: mangaBuddyScript,
@@ -70,7 +70,7 @@ public enum BuiltInExtensions {
     public static let weebCentral = ExtensionSource(
         id: "org.weebcentral.en",
         name: "WeebCentral (Built-in)",
-        version: "1.1.1",
+        version: "1.1.2",
         language: "en",
         baseURL: "https://weebcentral.com",
         script: weebCentralScript,
@@ -82,7 +82,7 @@ public enum BuiltInExtensions {
     public static let mangaKakalot = ExtensionSource(
         id: "org.mangakakalot.en",
         name: "MangaKakalot (Built-in)",
-        version: "1.1.2",
+        version: "1.1.3",
         language: "en",
         baseURL: "https://www.mangakakalot.gg",
         script: mangaKakalotScript,
@@ -94,7 +94,7 @@ public enum BuiltInExtensions {
     public static let comix = ExtensionSource(
         id: "org.comix.en",
         name: "Comix (Built-in)",
-        version: "2.3.1",
+        version: "2.3.2",
         language: "en",
         baseURL: "https://comix.li",
         script: comixScript,
@@ -106,7 +106,7 @@ public enum BuiltInExtensions {
     public static let mangaKatana = ExtensionSource(
         id: "org.mangakatana.en",
         name: "MangaKatana (Built-in)",
-        version: "1.3.1",
+        version: "1.3.2",
         language: "en",
         baseURL: "https://mangakatana.com",
         script: mangaKatanaScript,
@@ -118,7 +118,7 @@ public enum BuiltInExtensions {
     public static let hitomi = ExtensionSource(
         id: "org.hitomi.en",
         name: "Hitomi (Built-in)",
-        version: "1.1.1",
+        version: "1.1.2",
         language: "en",
         baseURL: "https://hitomi.la",
         script: hitomiScript,
@@ -131,7 +131,7 @@ public enum BuiltInExtensions {
     public static let nhentai = ExtensionSource(
         id: "org.nhentai.en",
         name: "NHentai (18+ Built-in)",
-        version: "1.4.2",
+        version: "1.4.3",
         language: "en",
         baseURL: "https://nhentai.net",
         script: nhentaiScript,
@@ -144,7 +144,7 @@ public enum BuiltInExtensions {
     public static let hentai2Read = ExtensionSource(
         id: "org.hentai2read.en",
         name: "Hentai2Read (18+ Built-in)",
-        version: "1.4.1",
+        version: "1.4.2",
         language: "en",
         baseURL: "https://hentai2read.com",
         script: hentai2ReadScript,
@@ -157,11 +157,11 @@ public enum BuiltInExtensions {
     public static let hentaiRead = ExtensionSource(
         id: "org.hentairead.en",
         name: "HentaiRead (18+ Built-in)",
-        version: "1.3.1",
+        version: "1.4.1",
         language: "en",
-        baseURL: "https://hentairead.io",
+        baseURL: "https://hentairead.com",
         script: hentaiReadScript,
-        iconURL: "https://hentairead.io/favicon.ico",
+        iconURL: "https://hentairead.com/favicon.ico",
         isEnabled: true,
         isBuiltIn: true,
         isNSFW: true
@@ -183,7 +183,7 @@ public enum BuiltInExtensions {
     public static let nhentaiXXX = ExtensionSource(
         id: "org.nhentaixxx.en",
         name: "nhentai.xxx (18+ Built-in)",
-        version: "1.2.1",
+        version: "1.2.2",
         language: "en",
         baseURL: "https://nhentai.xxx",
         script: nhentaiXXXScript,
@@ -194,7 +194,7 @@ public enum BuiltInExtensions {
     )
 
     // MARK: - 1. MangaDex (API v5)
-    private static let mangaDexScript = """
+    private static let mangaDexScript = #"""
 
     const API = "https://api.mangadex.org";
     const HEADERS = JSON.stringify({
@@ -444,10 +444,10 @@ public enum BuiltInExtensions {
             headers: { "Referer": "https://mangadex.org/" }
         })));
     }
-    """
+    """#
 
     // MARK: - 2. Asura Scans (Live asurascans.com /browse/comics)
-    private static let asuraScansScript = """
+    private static let asuraScansScript = #"""
 
     const BASE = "https://asurascans.com";
     const BLOCKED_GENRES = ["bookmark", "follow", "share", "discord", "reddit", "weekly", "monthly", "all", "resources", "search", "login", "register", "home", "series", "comics", "novels", "ebooks", "guilds"];
@@ -688,10 +688,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 3. MangaPill
-    private static let mangaPillScript = """
+    private static let mangaPillScript = #"""
 
     const BASE = "https://mangapill.com";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
@@ -870,10 +870,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 4. MangaBuddy
-    private static let mangaBuddyScript = """
+    private static let mangaBuddyScript = #"""
 
     const BASE = "https://mangabuddy.com";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
@@ -1096,10 +1096,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 5. WeebCentral
-    private static let weebCentralScript = """
+    private static let weebCentralScript = #"""
 
     const BASE = "https://weebcentral.com";
 
@@ -1272,10 +1272,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 6. MangaKakalot (Replaces encrypted MangaFire — Live mangakakalot.gg)
-    private static let mangaKakalotScript = """
+    private static let mangaKakalotScript = #"""
 
     const BASE = "https://www.mangakakalot.gg";
     const MIRRORS = ["https://www.mangakakalot.gg", "https://www.natomanga.com", "https://www.nelomanga.net"];
@@ -1469,10 +1469,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 7. Comix (comix.li / comix.name)
-    private static let comixScript = """
+    private static let comixScript = #"""
 
     const BASES = ["https://comix.li", "https://comix.name"];
     const BASE = BASES[0];
@@ -1688,10 +1688,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 8. MangaKatana
-    private static let mangaKatanaScript = """
+    private static let mangaKatanaScript = #"""
 
     const BASE = "https://mangakatana.com";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
@@ -1868,10 +1868,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 9. Hitomi (18+ Built-in — Live hitomi.la / hitomi.bio)
-    private static let hitomiScript = """
+    private static let hitomiScript = #"""
 // @id org.hitomi.en
 // @name Hitomi
 // @version 1.1.0
@@ -2198,10 +2198,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 10. NHentai (18+ Built-in — Live API v2 with Popular/Latest/Filters)
-    private static let nhentaiScript = """
+    private static let nhentaiScript = #"""
 
     const BASE = "https://nhentai.net";
     const API = "https://nhentai.net/api/v2";
@@ -2575,10 +2575,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 10. Hentai2Read (18+ Built-in)
-    private static let hentai2ReadScript = """
+    private static let hentai2ReadScript = #"""
 
     const BASE = "https://hentai2read.com";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
@@ -2798,14 +2798,13 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
-    // MARK: - 11. HentaiRead (18+ Built-in — Live hentairead.io)
-    private static let hentaiReadScript = """
+    // MARK: - 11. HentaiRead (18+ Built-in — Live hentairead.com)
+    private static let hentaiReadScript = #"""
 
     const BASE = "https://hentairead.com";
-    const FALLBACK_BASE = "https://hentairead.io";
-    const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
+    const HEADERS = JSON.stringify({ "Referer": BASE + "/", "Origin": BASE });
 
     function getFilterSchema() {
         return JSON.stringify({
@@ -2995,31 +2994,49 @@ public enum BuiltInExtensions {
         return parsed;
     }
 
+    function stripTagCount(raw) {
+        return String(raw || "").replace(/\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$/, "").trim();
+    }
+
+    function fetchTagDirectory(page) {
+        const url = `${BASE}/hentai/page/${page || 1}/`;
+        const html = httpGet(url, HEADERS);
+        const els = JSON.parse(htmlSelect(html, "a[href*='/hentai/tag/'], a[href*='/tag/']") || "[]");
+        const tags = Array.from(new Set(els.map(e => stripTagCount(e.text)).filter(t => t.length > 1 && t.length < 40)));
+        return JSON.stringify(tags);
+    }
+
     function getPopular(page) {
-        const primary = fetchCards(`${BASE}/manga/page/${page}/?m_orderby=views`);
+        const primary = fetchCards(`${BASE}/hentai/page/${page}/?sortby=all_time_views&order=desc`);
         if (primary !== "[]") return primary;
-        return fetchCards(`${FALLBACK_BASE}/manga/page/${page}/?m_orderby=views`);
+        const daily = fetchCards(`${BASE}/hentai/page/${page}/?sortby=daily_top&order=desc`);
+        if (daily !== "[]") return daily;
+        return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=views`);
     }
     function getLatest(page) {
-        const primary = fetchCards(`${BASE}/manga/page/${page}/?m_orderby=latest`);
+        const primary = fetchCards(`${BASE}/hentai/page/${page}/?sortby=new&order=desc`);
         if (primary !== "[]") return primary;
-        return fetchCards(`${FALLBACK_BASE}/manga/page/${page}/?m_orderby=latest`);
+        return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=latest`);
     }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
+        let sortby = "all_time_views";
+        if (f.sort === "Latest") sortby = "new";
+        else if (f.popularWindow === "Today") sortby = "daily_top";
+        else if (f.popularWindow === "Week") sortby = "weekly_top";
         const order = f.sort === "Latest" ? "latest" : "views";
         const q = [f.tags, f.artist, f.group].filter(Boolean).join(" ").trim();
-        if (q) return fetchCards(`${BASE}/page/${page}/?s=${encodeURIComponent(q)}&post_type=wp-manga&m_orderby=${order}`);
+        if (q) return fetchCards(`${BASE}/hentai/page/${page}/?s=${encodeURIComponent(q)}&sortby=${sortby}&order=desc`);
         if (Array.isArray(f.genres) && f.genres.length > 0) {
             const slug = f.genres[0].toLowerCase().replace(/\s+/g, "-");
-            return fetchCards(`${BASE}/manga-genre/${slug}/page/${page}/?m_orderby=${order}`);
+            return fetchCards(`${BASE}/hentai/tag/${slug}/page/${page}/?sortby=${sortby}&order=desc`);
         }
-        return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=${order}`);
+        return fetchCards(`${BASE}/hentai/page/${page}/?sortby=${sortby}&order=desc`);
     }
 
     function search(query, page) {
-        return fetchCards(`${BASE}/page/${page}/?s=${encodeURIComponent(query)}&post_type=wp-manga`);
+        return fetchCards(`${BASE}/hentai/page/${page}/?s=${encodeURIComponent(query)}&post_type=wp-manga`);
     }
 
     function getMangaDetails(id) {
@@ -3031,17 +3048,24 @@ public enum BuiltInExtensions {
             titles = JSON.parse(htmlSelect(html, "h1") || "[]");
         }
         const covers = JSON.parse(htmlSelect(html, "div.summary_image img, main img") || "[]");
-        const artists = JSON.parse(htmlSelect(html, "a[href*='/artist/'], a[href*='/author/']") || "[]");
-        const tags = JSON.parse(htmlSelect(html, "a[href*='/genre/'], a[href*='/tag/'], div.genres-content a") || "[]");
+        const artistEls = JSON.parse(htmlSelect(html, "a[href*='/artist/'], a[href*='/author/']") || "[]");
+        const groupEls = JSON.parse(htmlSelect(html, "a[href*='/group/'], a[href*='/circle/']") || "[]");
+        const tagEls = JSON.parse(htmlSelect(html, "a[href*='/genre/'], a[href*='/tag/'], div.genres-content a") || "[]");
         const descs = JSON.parse(htmlSelect(html, "div.summary__content p, div.description-summary p") || "[]");
+        const artists = Array.from(new Set(artistEls.map(a => stripTagCount(a.text)).filter(Boolean)));
+        const groups = Array.from(new Set(groupEls.map(g => stripTagCount(g.text)).filter(Boolean)));
+        const tags = Array.from(new Set(tagEls.map(t => stripTagCount(t.text)).filter(Boolean)));
         return JSON.stringify({
             id: url,
             title: titles.length > 0 ? titles[0].text.trim() : "Series",
             coverURL: covers.length > 0 ? pickSrc(covers[0]) : null,
-            author: artists.length > 0 ? artists[0].text.trim() : null,
+            author: artists.length > 0 ? artists[0] : null,
+            artists: artists,
+            groups: groups,
             status: null,
             summary: descs.map(d => d.text.trim()).filter(Boolean).join("\n"),
-            genres: Array.from(new Set(tags.map(t => t.text.trim()).filter(Boolean)))
+            genres: tags,
+            tags: tags
         });
     }
 
@@ -3093,10 +3117,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 12. 3Hentai (Replaces blocked HentaiHand — Live 3hentai.net)
-    private static let threeHentaiScript = """
+    private static let threeHentaiScript = #"""
 
     const BASE = "https://3hentai.net";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
@@ -3398,10 +3422,10 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 
     // MARK: - 13. nhentai.xxx (18+ Built-in)
-    private static let nhentaiXXXScript = """
+    private static let nhentaiXXXScript = #"""
 
     const BASE = "https://nhentai.xxx";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
@@ -3718,5 +3742,5 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """
+    """#
 }
