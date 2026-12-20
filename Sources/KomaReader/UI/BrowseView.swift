@@ -530,6 +530,21 @@ public struct SourceFeedView: View {
         return FeedCache.makeKey(sourceId: sourceId, feedMode: feedMode.rawValue, searchText: searchText, filterHash: filterHash)
     }
 
+    private var activeFilterCount: Int {
+        filterSelection.genres.count
+        + filterSelection.excludedGenres.count
+        + filterSelection.themes.count
+        + filterSelection.excludedThemes.count
+        + filterSelection.includedTags.count
+        + filterSelection.excludedTags.count
+        + (filterSelection.types == ["All"] ? 0 : filterSelection.types.count)
+        + (filterSelection.status == "Any" ? 0 : 1)
+        + (filterSelection.artist.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
+        + (filterSelection.group.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
+        + (filterSelection.minPages > 0 ? 1 : 0)
+        + (filterSelection.minChapters > 0 ? 1 : 0)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             Picker("Feed", selection: $feedMode) {
@@ -540,6 +555,40 @@ public struct SourceFeedView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal)
             .padding(.vertical, 8)
+
+            if feedMode == .filtered || activeFilterCount > 0 {
+                HStack(spacing: 10) {
+                    Button {
+                        showFilterSheet = true
+                    } label: {
+                        Label(
+                            activeFilterCount > 0 ? "Advanced Search (\(activeFilterCount))" : "Open Advanced Search",
+                            systemImage: "slider.horizontal.3"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    if activeFilterCount > 0 {
+                        Button("Clear") {
+                            filterSelection = FilterSelection()
+                            feedMode = .popular
+                            feedState.reset()
+                            Task { await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+            }
 
             if isLoading {
                 Spacer()
@@ -571,13 +620,22 @@ public struct SourceFeedView: View {
                 } description: {
                     Text("No manga returned. Try clearing filters or searching another title.")
                 } actions: {
-                    if !filterSelection.isDefault {
-                        Button("Clear Filters") {
-                            filterSelection = FilterSelection()
-                            feedMode = .popular
-                            Task { await loadManga(isSearch: false) }
+                    HStack(spacing: 12) {
+                        Button {
+                            showFilterSheet = true
+                        } label: {
+                            Label("Open Advanced Search", systemImage: "slider.horizontal.3")
                         }
                         .buttonStyle(.borderedProminent)
+
+                        if !filterSelection.isDefault {
+                            Button("Clear Filters") {
+                                filterSelection = FilterSelection()
+                                feedMode = .popular
+                                Task { await loadManga(isSearch: false) }
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
                 }
             } else {
@@ -607,6 +665,36 @@ public struct SourceFeedView: View {
         }
         .navigationTitle(sourceName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showFilterSheet = true
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: activeFilterCount > 0 ? "line.3.horizontal.decrease.circle.fill" : "slider.horizontal.3")
+                        if activeFilterCount > 0 {
+                            Text("\(activeFilterCount)")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.red, in: Capsule())
+                                .offset(x: 6, y: -6)
+                        }
+                    }
+                }
+                .accessibilityLabel("Filters and Advanced Search")
+
+                if let url = URL(string: baseURL), url.scheme?.hasPrefix("http") == true {
+                    Button {
+                        showWebViewSheet = true
+                    } label: {
+                        Image(systemName: "safari")
+                    }
+                    .accessibilityLabel("Open in WebView")
+                }
+            }
+        }
         .searchable(text: $searchText, prompt: "Search \(sourceName)")
         .onSubmit(of: .search) {
             feedState.reset()
@@ -638,10 +726,14 @@ public struct SourceFeedView: View {
                 errorMessage = nil
             }
         }
-        .onChange(of: feedMode) { _, _ in
-            // Force reload when switching feed modes
+        .onChange(of: feedMode) { _, newMode in
+            // Opening Filtered with no active filters opens the Advanced Search sheet directly
+            if newMode == .filtered && activeFilterCount == 0 {
+                showFilterSheet = true
+                return
+            }
             feedState.reset()
-            Task { await loadManga(isSearch: false) }
+            Task { await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
         }
         .onChange(of: searchText) { _, _ in
             // Reset when search changes

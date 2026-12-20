@@ -1,23 +1,43 @@
-﻿// @id org.hentairead.en
-// @name HentaiRead
-// @version 1.1.2
-// @language en
-// @baseURL https://hentairead.io
-// @iconURL https://hentairead.io/favicon.ico
-// @nsfw true
-    const BASE = "https://hentairead.io";
+
+    const BASE = "https://hentairead.com";
+    const FALLBACK_BASE = "https://hentairead.io";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Hentai", "Drama", "Fantasy", "Manhwa", "Mature", "Romance", "Big Breasts", "Milf", "Incest", "Uncensored", "School Life", "Harem", "Yuri", "Yaoi"],
-            themes: ["Isekai", "Elf", "Demons", "Monster Girl", "Maid", "Cosplay", "Office Workers"],
+            genres: [
+                "Hentai", "Drama", "Fantasy", "Manhwa", "Mature", "Romance", "Big Breasts",
+                "Milf", "Incest", "Uncensored", "School Life", "Harem", "Yuri", "Yaoi",
+                "Netorare", "Femdom", "Bondage", "Ahegao", "Paizuri", "Mind Break", "Creampies",
+                "Nekokomi", "Group", "Shotacon", "Lolicon", "Tsundere", "Yandere", "Blonde",
+                "Redhead", "Blue Eyes", "Black Hair", "Green Eyes", "Long Hair", "Short Hair",
+                "Horns", "Tail", "Wings", "Furry", "Monster", "Alien", "Robot", "Cyborg",
+                "Demon", "Angel", "Succubus", "Vampire", "Witch", "Nekodama", "Blood", "Scar",
+                "Tattoo", "Piercing", "Barefoot", "Bandages", "Boots", "Gloves", "Handcuffs",
+                "Chains", "Rope", "Gape", "Gore", "Violence", "Horror", "Comedy", "Sadistic",
+                "Masochistic", "Ecchi", "Pornography", "Erotic", "Sexy", "Naughty"
+            ],
+            themes: [
+                "Isekai", "Fantasy", "Monster Girl", "Demon", "Elf", "Academy", "Office Workers",
+                "Time Stop", "Time Travel", "Time Loop", "Reincarnation", "Regression",
+                "Alternate World", "Parallel World", "Game World", "VR", "Virtual Reality",
+                "School Life", "Club Activities", "Sports", "Music", "Idol", "Idol Group",
+                "Historical", "Medieval", "Modern", "Sci-Fi", "Cyberpunk", "Dystopia",
+                "Post-Apocalyptic", "Magic", "Summoning", "Battle", "War", "Conquest",
+                "Adventure", "Exploration", "Treasure Hunt", "Treasure", "Gold", "Jewels",
+                "Comedy", "Parody", "Parody", "Parody", "Parody", "Monster", "Insect", "Snake",
+                "Spider", "Centaur", "Lamia", "Harpy", "Mermaid", "Satyr", "Feline", "Canine"
+            ],
             types: ["All", "Doujinshi", "Manga", "Manhwa", "One-shot"],
             statuses: ["Any", "Ongoing", "Completed"],
             sorts: ["Popular", "Latest"],
             languages: ["English", "Japanese", "Chinese", "Korean", "Translated", "All"],
             popularWindows: ["All-Time", "Today", "Week"],
-            isDoujinshiSource: true
+            isDoujinshiSource: true,
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true,
+            supportsArtistAutocomplete: true,
+            supportsGroupAutocomplete: true
         });
     }
 
@@ -38,7 +58,7 @@
 
     function parseCards(html) {
         if (!html) return "[]";
-        const links = JSON.parse(htmlSelect(html, "a[href*='/manga/'], a[href*='/hentai/'], div.item a, div.page-item-detail a") || "[]");
+        const links = JSON.parse(htmlSelect(html, "a[href*='/manga/'], a[href*='/hentai/'], div.item a") || "[]");
         const seen = {};
         const items = [];
         for (const el of links) {
@@ -68,8 +88,20 @@
         return parsed;
     }
 
-    function getPopular(page) { return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=views`); }
-    function getLatest(page) { return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=latest`); }
+    function getPopular(page) {
+        const primary = fetchCards(`${BASE}/hentai-list/all/any/all/most-popular/${page}/`);
+        if (primary !== "[]") return primary;
+        const alt = fetchCards(`${BASE}/top-hentai/?page=${page}`);
+        if (alt !== "[]") return alt;
+        return fetchCards(`${FALLBACK_BASE}/manga/page/${page}/?m_orderby=views`);
+    }
+    function getLatest(page) {
+        const primary = fetchCards(`${BASE}/hentai-list/all/any/all/last-updated/${page}/`);
+        if (primary !== "[]") return primary;
+        const alt = fetchCards(`${BASE}/hentai-list/?page=${page}&sort=new`);
+        if (alt !== "[]") return alt;
+        return fetchCards(`${FALLBACK_BASE}/manga/page/${page}/?m_orderby=latest`);
+    }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
@@ -90,15 +122,15 @@
     function getMangaDetails(id) {
         const url = absUrl(id);
         let html = httpGet(url, HEADERS);
-        let titles = JSON.parse(htmlSelect(html, "h1, div.post-title h1") || "[]");
+        let titles = JSON.parse(htmlSelect(html, "h1") || "[]");
         if (titles.length === 0) {
             html = webViewGet(url);
-            titles = JSON.parse(htmlSelect(html, "h1, div.post-title h1") || "[]");
+            titles = JSON.parse(htmlSelect(html, "h1") || "[]");
         }
-        const covers = JSON.parse(htmlSelect(html, "div.summary_image img, main img, div.profile-manga img") || "[]");
+        const covers = JSON.parse(htmlSelect(html, "div.summary_image img, main img") || "[]");
         const artists = JSON.parse(htmlSelect(html, "a[href*='/artist/'], a[href*='/author/']") || "[]");
         const tags = JSON.parse(htmlSelect(html, "a[href*='/genre/'], a[href*='/tag/'], div.genres-content a") || "[]");
-        const descs = JSON.parse(htmlSelect(html, "div.summary__content p, div.description-summary p, div.summary_content p") || "[]");
+        const descs = JSON.parse(htmlSelect(html, "div.summary__content p, div.description-summary p") || "[]");
         return JSON.stringify({
             id: url,
             title: titles.length > 0 ? titles[0].text.trim() : "Series",
@@ -113,10 +145,10 @@
     function getChapters(mangaId) {
         const url = absUrl(mangaId);
         let html = httpGet(url, HEADERS);
-        let rows = JSON.parse(htmlSelect(html, "li.wp-manga-chapter, div.chapter-item, ul.main.version-chap li") || "[]");
+        let rows = JSON.parse(htmlSelect(html, "li.wp-manga-chapter, div.chapter-item") || "[]");
         if (rows.length === 0) {
             html = webViewGet(url);
-            rows = JSON.parse(htmlSelect(html, "li.wp-manga-chapter, div.chapter-item, ul.main.version-chap li") || "[]");
+            rows = JSON.parse(htmlSelect(html, "li.wp-manga-chapter, div.chapter-item") || "[]");
         }
         const chapters = [];
         for (const row of rows) {
@@ -126,7 +158,7 @@
             if (!href) continue;
             const title = (links[0].text || "").trim() || "Chapter";
             const m = title.match(/(\d+(?:\.\d+)?)/);
-            const dates = JSON.parse(htmlSelect(row.html, "span.chapter-release-date, time, i") || "[]");
+            const dates = JSON.parse(htmlSelect(row.html, "span.chapter-release-date, time") || "[]");
             chapters.push({
                 id: href,
                 title: title,
@@ -144,16 +176,16 @@
     function getPages(chapterId) {
         const url = absUrl(chapterId);
         let html = httpGet(url, HEADERS);
-        let imgs = JSON.parse(htmlSelect(html, "div.reading-content img, img.wp-manga-chapter-img, div.page-break img") || "[]");
+        let imgs = JSON.parse(htmlSelect(html, "div.reading-content img, img.wp-manga-chapter-img") || "[]");
         if (imgs.length === 0) {
             html = webViewGet(url);
-            imgs = JSON.parse(htmlSelect(html, "div.reading-content img, img.wp-manga-chapter-img, div.page-break img") || "[]");
+            imgs = JSON.parse(htmlSelect(html, "div.reading-content img, img.wp-manga-chapter-img") || "[]");
         }
         const pages = [];
         let idx = 0;
         for (const img of imgs) {
             const src = pickSrc(img);
-            if (!src || src.includes("logo") || src.includes("banner")) continue;
+            if (!src) continue;
             pages.push({ index: idx++, imageURL: src, headers: { "Referer": BASE + "/" } });
         }
         return JSON.stringify(pages);

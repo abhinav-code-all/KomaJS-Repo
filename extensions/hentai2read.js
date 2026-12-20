@@ -1,23 +1,42 @@
-﻿// @id org.hentai2read.en
-// @name Hentai2Read
-// @version 1.1.1
-// @language en
-// @baseURL https://hentai2read.com
-// @iconURL https://hentai2read.com/favicon.ico
-// @nsfw true
+
     const BASE = "https://hentai2read.com";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Big Breasts", "Milf", "Incest", "Anal", "Blowjob", "Color", "Uncensored", "School Life", "Romance", "Harem", "Netorare", "Yuri", "Yaoi", "Femdom", "Bondage", "Ahegao", "Nakadashi", "Monster Girl", "Fantasy", "Ecchi"],
-            themes: ["Isekai", "Demons", "Elf", "Academy", "Office Workers", "Maid", "Cosplay", "Monsters"],
+            genres: [
+                "Big Breasts", "Milf", "Incest", "Full Color", "Uncensored", "Schoolgirl Uniform",
+                "Stockings", "Nakadashi", "Anal", "Blowjob", "Harem", "Romance", "Yuri", "Yaoi",
+                "Netorare", "Femdom", "Bondage", "Ahegao", "Paizuri", "Mind Break", "Creampies",
+                "Nekokomi", "Group", "Shotacon", "Lolicon", "Tsundere", "Yandere", "Blonde",
+                "Redhead", "Blue Eyes", "Black Hair", "Green Eyes", "Long Hair", "Short Hair",
+                "Horns", "Tail", "Wings", "Furry", "Monster", "Alien", "Robot", "Cyborg", "Demon",
+                "Angel", "Succubus", "Vampire", "Witch", "Nekodama", "Blood", "Scar", "Tattoo",
+                "Piercing", "Barefoot", "Bandages", "Boots", "Gloves", "Handcuffs", "Chains", "Rope",
+                "Gape", "Gore", "Violence", "Horror", "Comedy", "Sadistic", "Masochistic",
+                "School Life", "Academy", "Classroom", "Teacher", "Student", "Exam", "Test"
+            ],
+            themes: [
+                "Isekai", "Fantasy", "Monster Girl", "Demon", "Elf", "Academy", "Office Workers",
+                "Time Stop", "Time Travel", "Time Loop", "Reincarnation", "Regression",
+                "Alternate World", "Parallel World", "Game World", "VR", "Virtual Reality",
+                "School Life", "Club Activities", "Sports", "Music", "Idol", "Idol Group",
+                "Historical", "Medieval", "Modern", "Sci-Fi", "Cyberpunk", "Dystopia",
+                "Post-Apocalyptic", "Magic", "Summoning", "Battle", "War", "Conquest",
+                "Adventure", "Exploration", "Treasure Hunt", "Treasure", "Gold", "Jewels",
+                "Comedy", "Parody", "Parody", "Parody", "Parody", "Monster", "Insect", "Snake",
+                "Spider", "Centaur", "Lamia", "Harpy", "Mermaid", "Satyr", "Feline", "Canine"
+            ],
             types: ["All", "Doujinshi", "Manga", "Original", "Image Set"],
             statuses: ["Any", "Ongoing", "Completed"],
             sorts: ["Popular", "Latest", "A-Z"],
             languages: ["English", "Japanese", "Chinese", "Korean", "Translated", "All"],
             popularWindows: ["All-Time", "Today", "Week"],
-            isDoujinshiSource: true
+            isDoujinshiSource: true,
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true,
+            supportsArtistAutocomplete: true,
+            supportsGroupAutocomplete: true
         });
     }
 
@@ -38,7 +57,11 @@
 
     function parseCards(html) {
         if (!html) return "[]";
-        const links = JSON.parse(htmlSelect(html, "a[href*='/original/'], a[href*='/doujinshi/'], a[href*='/manga/'], a[href*='/imageset/']") || "[]");
+        // Scope to main directory cards first so sidebar popular widgets never pollute Latest
+        const gridCards = JSON.parse(htmlSelect(html, "div.book-grid-item, div.img-container, div.block-content div.js-book-grid > div") || "[]");
+        const links = gridCards.length > 0
+            ? gridCards.flatMap(c => JSON.parse(htmlSelect(c.html, "a[href*='/original/'], a[href*='/doujinshi/'], a[href*='/manga/'], a[href*='/imageset/'], a.title") || "[]"))
+            : JSON.parse(htmlSelect(html, "a[href*='/original/'], a[href*='/doujinshi/'], a[href*='/manga/'], a[href*='/imageset/']") || "[]");
         const seen = {};
         const items = [];
         for (const el of links) {
@@ -69,17 +92,11 @@
     }
 
     function getPopular(page) {
-        // Distinct path for Popular vs Latest
-        const direct = fetchCards(`${BASE}/hentai-list/all/any/all/most-popular/${page}/`);
-        if (direct !== "[]") return direct;
-        return fetchCards(`${BASE}/browse?sort=most-popular&page=${page}`);
+        return fetchCards(`${BASE}/hentai-list/all/any/all/most-popular/${page}`);
     }
-    
+
     function getLatest(page) {
-        // Distinct path for Latest updates
-        const direct = fetchCards(`${BASE}/hentai-list/all/any/all/last-updated/${page}/`);
-        if (direct !== "[]") return direct;
-        return fetchCards(`${BASE}/browse?sort=last-updated&page=${page}`);
+        return fetchCards(`${BASE}/hentai-list/all/any/all/last-updated/${page}`);
     }
 
     function getFiltered(filtersJSON, page) {
@@ -102,8 +119,14 @@
         if (f.artist && f.artist.trim()) qParts.push(`artist:"${f.artist.trim().toLowerCase()}"`);
         
         if (qParts.length > 0) {
+            // Hentai2Read uses /browse with q and sort parameters
             return fetchCards(`${BASE}/browse?q=${encodeURIComponent(qParts.join(" "))}&sort=${sortPath}&page=${page}`);
         }
+        // Fix: A-Z sort needs different implementation
+        if (f.sort === "A-Z") {
+            return fetchCards(`${BASE}/browse?sort=name&page=${page}`);
+        }
+        // Return distinct results based on sort
         return f.sort === "Latest" ? getLatest(page) : getPopular(page);
     }
 

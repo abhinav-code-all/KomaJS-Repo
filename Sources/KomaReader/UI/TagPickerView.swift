@@ -1,37 +1,60 @@
 import SwiftUI
 
-/// Searchable tag picker with include/exclude toggles
+/// Searchable tag/genre/theme/artist/group picker with Include/Exclude toggles
+/// and live autocomplete + "Did you mean?" fuzzy suggestions.
 struct TagPickerView: View {
+    @Environment(\.dismiss) private var dismiss
     let title: String
+    let kind: String
+    let sourceId: String?
     let allTags: [String]
     @Binding var includedTags: [String]
     @Binding var excludedTags: [String]
-    
+
     @State private var query = ""
-    @State private var showAllTags = false
-    
+    @State private var showAllTags = true
+    @State private var liveSuggestions: [FilterSuggestion] = []
+    @State private var isLoadingSuggestions = false
+    @State private var searchTask: Task<Void, Never>?
+
+    init(
+        title: String,
+        kind: String = "tag",
+        sourceId: String? = nil,
+        allTags: [String],
+        includedTags: Binding<[String]>,
+        excludedTags: Binding<[String]>
+    ) {
+        self.title = title
+        self.kind = kind
+        self.sourceId = sourceId
+        self.allTags = allTags
+        self._includedTags = includedTags
+        self._excludedTags = excludedTags
+    }
+
     var body: some View {
         NavigationStack {
-            VStack {
-                // Active filters at top
+            VStack(spacing: 0) {
+                // Active Include / Exclude chips at top
                 if !includedTags.isEmpty || !excludedTags.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(includedTags, id: \.self) { tag in
                                 FilterChip(
                                     text: tag,
-                                    icon: "plus.circle",
+                                    icon: "plus.circle.fill",
                                     color: .blue,
                                     onRemove: {
                                         includedTags.removeAll { $0 == tag }
                                     }
                                 )
                             }
-                            
+
                             ForEach(excludedTags, id: \.self) { tag in
                                 FilterChip(
                                     text: tag,
-                                    icon: "minus.circle",
+                                    icon: "minus.circle.fill",
                                     color: .red,
                                     onRemove: {
                                         excludedTags.removeAll { $0 == tag }
@@ -40,50 +63,153 @@ struct TagPickerView: View {
                             }
                         }
                         .padding(.horizontal)
+                        .padding(.vertical, 8)
                     }
-                    .padding(.bottom, 8)
+                    Divider()
                 }
-                
-                // Filter list
+
                 List {
-                    // Search bar section for custom entry
-                    if !query.isEmpty {
-                        Section("Search Results") {
-                            ForEach(filteredTags, id: \.self) { tag in
-                                TagRow(tag: tag, includedTags: $includedTags, excludedTags: $excludedTags)
+                    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                    // 1-tap custom entry for any typed term
+                    if !trimmed.isEmpty {
+                        Section("Add \"\(trimmed)\"") {
+                            Button {
+                                includeTag(trimmed)
+                                query = ""
+                            } label: {
+                                Label("Include \"\(trimmed)\"", systemImage: "plus.circle.fill")
+                                    .foregroundStyle(.blue)
+                            }
+                            Button {
+                                excludeTag(trimmed)
+                                query = ""
+                            } label: {
+                                Label("Exclude \"\(trimmed)\"", systemImage: "minus.circle.fill")
+                                    .foregroundStyle(.red)
                             }
                         }
-                    } else {
-                        Section("All Tags (\(allTags.count))") {
-                            if showAllTags {
-                                ForEach(allTags, id: \.self) { tag in
-                                    TagRow(tag: tag, includedTags: $includedTags, excludedTags: $excludedTags)
+                    }
+
+                    // Live site autocomplete & "Did you mean?" fuzzy suggestions
+                    if !trimmed.isEmpty && (isLoadingSuggestions || !liveSuggestions.isEmpty) {
+                        Section {
+                            if isLoadingSuggestions && liveSuggestions.isEmpty {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("Searching site suggestions...")
+                                        .foregroundStyle(.secondary)
+                                        .font(.subheadline)
+                                }
+                            } else {
+                                ForEach(liveSuggestions) { suggestion in
+                                    TagRow(
+                                        tag: suggestion.name,
+                                        subtitle: suggestion.isFuzzyMatch ? "Did you mean?" : (suggestion.count.map { "\($0) titles" }),
+                                        includedTags: $includedTags,
+                                        excludedTags: $excludedTags
+                                    )
                                 }
                             }
+                        } header: {
+                            Text("Suggestions")
+                        }
+                    }
+
+                    // Local matching / full list
+                    let displayed = filteredTags
+                    if !displayed.isEmpty {
+                        Section(trimmed.isEmpty ? "All \(title) (\(allTags.count))" : "Matching \(title) (\(displayed.count))") {
+                            ForEach(displayed, id: \.self) { tag in
+                                TagRow(tag: tag, includedTags: $includedTags, excludedTags: $excludedTags)
+                            }
+                            if trimmed.isEmpty && !showAllTags && allTags.count > 120 {
+                                Button("Show All \(allTags.count) \(title)") {
+                                    showAllTags = true
+                                }
+                            }
+                        }
+                    } else if !trimmed.isEmpty && liveSuggestions.isEmpty && !isLoadingSuggestions {
+                        Section {
+                            Text("No built-in matches. You can still include or exclude \"\(trimmed)\" above.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
                 .listStyle(.insetGrouped)
-                .searchable(text: $query, prompt: "Search tags...")
-                .onChange(of: query) { _, _ in
-                    // Clear selection when search changes
+                .searchable(text: $query, prompt: "Search or type \(title.lowercased())...")
+                .onChange(of: query) { _, newValue in
+                    scheduleSuggestions(for: newValue)
                 }
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
+                    Button("Clear") {
+                        includedTags.removeAll()
+                        excludedTags.removeAll()
+                    }
+                    .disabled(includedTags.isEmpty && excludedTags.isEmpty)
+                }
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        // Sheet will dismiss via parent
+                        dismiss()
                     }
                 }
             }
+            .onDisappear {
+                searchTask?.cancel()
+            }
         }
     }
-    
-    var filteredTags: [String] {
-        if query.isEmpty { return showAllTags ? allTags : Array(allTags.prefix(100)) }
-        return allTags.filter { $0.localizedCaseInsensitiveContains(query) }
+
+    private var filteredTags: [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return showAllTags ? allTags : Array(allTags.prefix(120))
+        }
+        return allTags.filter { $0.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    private func includeTag(_ tag: String) {
+        excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        if !includedTags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+            includedTags.append(tag)
+        }
+    }
+
+    private func excludeTag(_ tag: String) {
+        includedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        if !excludedTags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+            excludedTags.append(tag)
+        }
+    }
+
+    private func scheduleSuggestions(for rawQuery: String) {
+        searchTask?.cancel()
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let sourceId else {
+            liveSuggestions = []
+            isLoadingSuggestions = false
+            return
+        }
+        isLoadingSuggestions = true
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let results = await ExtensionEngine.shared.suggestFilterOptions(
+                sourceId: sourceId,
+                kind: kind,
+                query: trimmed
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                liveSuggestions = results
+                isLoadingSuggestions = false
+            }
+        }
     }
 }
 
@@ -91,27 +217,52 @@ struct TagPickerView: View {
 
 struct TagRow: View {
     let tag: String
+    var subtitle: String? = nil
     @Binding var includedTags: [String]
     @Binding var excludedTags: [String]
-    
-    @State private var isHovered = false
-    
-    private var isIncluded: Bool { includedTags.contains(tag) }
-    private var isExcluded: Bool { excludedTags.contains(tag) }
+
+    private var isIncluded: Bool {
+        includedTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+
+    private var isExcluded: Bool {
+        excludedTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
 
     var body: some View {
         HStack {
-            Text(tag)
-                .foregroundStyle(isIncluded ? .blue : (isExcluded ? .red : .primary))
-            
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tag)
+                    .foregroundStyle(isIncluded ? .blue : (isExcluded ? .red : .primary))
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Spacer()
-            
-            if isIncluded {
-                Label("Include", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.blue)
-            } else if isExcluded {
-                Label("Exclude", systemImage: "minus.circle.fill")
-                    .foregroundStyle(.red)
+
+            HStack(spacing: 12) {
+                Button {
+                    toggleInclude()
+                } label: {
+                    Image(systemName: isIncluded ? "plus.circle.fill" : "plus.circle")
+                        .font(.title3)
+                        .foregroundStyle(isIncluded ? .blue : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Include \(tag)")
+
+                Button {
+                    toggleExclude()
+                } label: {
+                    Image(systemName: isExcluded ? "minus.circle.fill" : "minus.circle")
+                        .font(.title3)
+                        .foregroundStyle(isExcluded ? .red : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Exclude \(tag)")
             }
         }
         .contentShape(Rectangle())
@@ -120,18 +271,34 @@ struct TagRow: View {
         }
         .padding(.vertical, 2)
     }
-    
+
+    private func toggleInclude() {
+        if isIncluded {
+            includedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        } else {
+            excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+            includedTags.append(tag)
+        }
+    }
+
+    private func toggleExclude() {
+        if isExcluded {
+            excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        } else {
+            includedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+            excludedTags.append(tag)
+        }
+    }
+
     private func handleTap() {
         if isIncluded {
             // Cycle: Include -> Exclude -> None
-            includedTags.removeAll { $0 == tag }
+            includedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
             excludedTags.append(tag)
         } else if isExcluded {
-            // Remove both
-            excludedTags.removeAll { $0 == tag }
+            excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
         } else {
-            // Add to included
-            excludedTags.removeAll { $0 == tag }
+            excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
             includedTags.append(tag)
         }
     }

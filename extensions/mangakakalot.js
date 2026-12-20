@@ -1,19 +1,33 @@
-﻿// @id org.mangakakalot.en
-// @name MangaKakalot
-// @version 1.0.1
-// @language en
-// @baseURL https://www.mangakakalot.gg
-// @iconURL https://www.mangakakalot.gg/favicon.ico
-// @nsfw false
+
     const BASE = "https://www.mangakakalot.gg";
+    const MIRRORS = ["https://www.mangakakalot.gg", "https://www.natomanga.com", "https://www.nelomanga.net"];
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Action", "Adventure", "Comedy", "Drama", "Fantasy", "Harem", "Historical", "Horror", "Josei", "Martial Arts", "Mature", "Mecha", "Mystery", "Psychological", "Romance", "Sci-Fi", "Seinen", "Shoujo", "Shounen", "Slice of Life", "Sports", "Supernatural", "Tragedy"],
-            themes: ["Isekai", "Reincarnation", "School Life", "Magic", "Monsters", "Demons", "Time Travel"],
+            genres: [
+                "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy",
+                "Horror", "Isekai", "Martial Arts", "Mystery", "Psychological",
+                "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural",
+                "Tragedy", "Thriller", "Action", "Adventure", "Comedy", "Drama",
+                "Historical", "Josei", "Mature", "Mecha", "Seinen", "Shoujo",
+                "Shounen", "Smut", "Yaoi", "Yuri", "Harem", "Doujinshi",
+                "Romance", "School Life", "Academy", "Monsters", "Demons",
+                "Magic", "Time Travel", "Reincarnation", "Regeneration"
+            ],
+            themes: [
+                "Isekai", "Reincarnation", "Regression", "System",
+                "Academy", "Magic", "Monsters", "Demons", "Time Travel",
+                "School Life", "Fantasy", "Mystery", "Psychological",
+                "Romance", "Sci-Fi", "Adventure", "Tragedy", "Horror",
+                "Thriller", "Supernatural", "Action", "Comedy", "Drama",
+                "Historical", "Office Workers", "Sports", "Murim"
+            ],
+            types: ["All", "Ongoing", "Completed"],
             statuses: ["Any", "Ongoing", "Completed"],
-            sorts: ["Popular", "Latest", "Top Rated"]
+            sorts: ["Popular", "Latest", "Top Rated"],
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true
         });
     }
 
@@ -60,30 +74,43 @@
     }
 
     function fetchList(url) {
-        let html = httpGet(url, HEADERS);
-        let parsed = parseList(html);
-        if (parsed === "[]") {
-            html = webViewGet(url);
+        for (const mirror of MIRRORS) {
+            const candidate = url.replace(BASE, mirror);
+            const hdrs = JSON.stringify({ "Referer": mirror + "/" });
+            let html = httpGet(candidate, hdrs);
+            let parsed = parseList(html);
+            if (parsed !== "[]") return parsed;
+            html = webViewGet(candidate);
             parsed = parseList(html);
+            if (parsed !== "[]") return parsed;
         }
-        return parsed;
+        return "[]";
     }
 
-    function getPopular(page) { 
-        return fetchList(`${BASE}/manga-list/hot-manga?page=${page}`); 
+    function getPopular(page) {
+        return fetchList(`${BASE}/manga-list/hot-manga?page=${page}`);
     }
-    function getLatest(page) { 
-        return fetchList(`${BASE}/manga-list/latest-manga?page=${page}`); 
+    function getLatest(page) {
+        return fetchList(`${BASE}/manga-list/latest-manga?page=${page}`);
     }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
         const type = f.sort === "Latest" ? "latest" : "topview";
-        const state = f.status === "Ongoing" ? "ongoing" : (f.status === "Completed" ? "completed" : "all");
-        let url = `${BASE}/manga-list/type=${type}&state=${state}&page=${page}`;
+        let state = f.status === "Ongoing" ? "ongoing" : (f.status === "Completed" ? "completed" : "all");
+        if (Array.isArray(f.types) && f.types.length > 0) {
+            f.types.forEach(t => {
+                const stateMap = { "Ongoing": "ongoing", "Completed": "completed", "Hiatus": "hiatus" };
+                if (stateMap[t]) state = stateMap[t];
+            });
+        }
         if (Array.isArray(f.genres) && f.genres.length > 0) {
             const slug = f.genres[0].toLowerCase().replace(/\s+/g, "-");
             return fetchList(`${BASE}/genre/${slug}?page=${page}&type=${type}&state=${state}`);
+        }
+        if (Array.isArray(f.themes) && f.themes.length > 0) {
+            const themeSlug = f.themes[0].toLowerCase().replace(/\s+/g, "-");
+            return fetchList(`${BASE}/genre/${themeSlug}?page=${page}&type=${type}&state=${state}`);
         }
         return f.sort === "Latest" ? getLatest(page) : getPopular(page);
     }

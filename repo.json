@@ -11,19 +11,29 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangadex.js",
       "iconURL": "https://mangadex.org/favicon.ico",
       "isNsfw": false,
-      "tags": ["API", "SFW", "NSFW-Capable", "Manga", "Manhwa"],
+      "tags": [
+        "API",
+        "SFW",
+        "NSFW-Capable",
+        "Manga",
+        "Manhwa"
+      ],
       "description": "Official MangaDex API v5 with full chapters, tags, and exclude filters."
     },
     {
       "id": "org.asurascans.en",
       "name": "Asura Scans",
-      "version": "1.4.1",
+      "version": "1.5.0",
       "language": "en",
       "baseURL": "https://asurascans.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/asurascans.js",
       "iconURL": "https://asurascans.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manhwa", "Action", "Fantasy"],
+      "tags": [
+        "Manhwa",
+        "Action",
+        "Fantasy"
+      ],
       "description": "Asura Scans live asurascans.com scraper with WebView fallback."
     },
     {
@@ -35,7 +45,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangapill.js",
       "iconURL": "https://mangapill.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Fast", "Clean"],
+      "tags": [
+        "Manga",
+        "Fast",
+        "Clean"
+      ],
       "description": "Fast, lightweight MangaPill scraper with Popular, Latest, and Filters."
     },
     {
@@ -47,7 +61,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangabuddy.js",
       "iconURL": "https://mangabuddy.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa", "Manhua"],
+      "tags": [
+        "Manga",
+        "Manhwa",
+        "Manhua"
+      ],
       "description": "MangaBuddy scraper with genre filtering and lazy-load image support."
     },
     {
@@ -59,19 +77,27 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/weebcentral.js",
       "iconURL": "https://weebcentral.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa", "Fast"],
+      "tags": [
+        "Manga",
+        "Manhwa",
+        "Fast"
+      ],
       "description": "High-quality WeebCentral scraper with full chapter list & dates."
     },
     {
       "id": "org.mangakakalot.en",
       "name": "MangaKakalot",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "language": "en",
       "baseURL": "https://www.mangakakalot.gg",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangakakalot.js",
       "iconURL": "https://www.mangakakalot.gg/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa", "Reliable"],
+      "tags": [
+        "Manga",
+        "Manhwa",
+        "Reliable"
+      ],
       "description": "Live mangakakalot.gg scraper with broadened card & chapter selectors."
     },
     {
@@ -83,7 +109,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/comix.js",
       "iconURL": "https://comix.li/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa", "Large Catalog"],
+      "tags": [
+        "Manga",
+        "Manhwa",
+        "Large Catalog"
+      ],
       "description": "Comix (comix.li / comix.name) with fixed Latest sort & cover pairing."
     },
     {
@@ -95,7 +125,10 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangakatana.js",
       "iconURL": "https://mangakatana.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa"],
+      "tags": [
+        "Manga",
+        "Manhwa"
+      ],
       "description": "MangaKatana scraper with broadened chapter table & date parsing."
     },
     {
@@ -107,7 +140,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/flamecomics.js",
       "iconURL": "https://flamecomics.xyz/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manhwa", "Action", "Fantasy"],
+      "tags": [
+        "Manhwa",
+        "Action",
+        "Fantasy"
+      ],
       "description": "FlameComics standalone scraper with WebView fallback."
     },
     {
@@ -119,7 +156,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/vortexscans.js",
       "iconURL": "https://vortexscans.org/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manhwa", "Action", "Fantasy"],
+      "tags": [
+        "Manhwa",
+        "Action",
+        "Fantasy"
+      ],
       "description": "Vortex Scans standalone scraper with WebView fallback."
     },
     {
@@ -131,7 +172,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/rizzfables.js",
       "iconURL": "https://rizzfables.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manhwa", "Action", "Fantasy"],
+      "tags": [
+        "Manhwa",
+        "Action",
+        "Fantasy"
+      ],
       "description": "RizzFables standalone scraper with genre & status filters."
     },
     {
@@ -143,7 +188,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/reaperscans.js",
       "iconURL": "https://reaperscans.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manhwa", "API", "Action"],
+      "tags": [
+        "Manhwa",
+        "API",
+        "Action"
+      ],
       "description": "Reaper Scans API-backed standalone extension."
     },
     {
@@ -155,7 +204,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mgeko.js",
       "iconURL": "https://www.mgeko.cc/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa", "Manhua"],
+      "tags": [
+        "Manga",
+        "Manhwa",
+        "Manhua"
+      ],
       "description": "Mgeko scraper with include & exclude genre filtering."
     },
     {
@@ -167,7 +220,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/mangapark.js",
       "iconURL": "https://mangapark.net/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa", "Large Catalog"],
+      "tags": [
+        "Manga",
+        "Manhwa",
+        "Large Catalog"
+      ],
       "description": "MangaPark standalone scraper with Popular, Latest & Filters."
     },
     {
@@ -179,7 +236,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/kaliscan.js",
       "iconURL": "https://kaliscan.io/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa", "Manhua"],
+      "tags": [
+        "Manga",
+        "Manhwa",
+        "Manhua"
+      ],
       "description": "Kaliscan standalone scraper with WebView fallback."
     },
     {
@@ -191,7 +252,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/readmanga.js",
       "iconURL": "https://www.natomanga.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Manga", "Manhwa", "Classic"],
+      "tags": [
+        "Manga",
+        "Manhwa",
+        "Classic"
+      ],
       "description": "ReadManga / NatoManga standalone scraper."
     },
     {
@@ -203,7 +268,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/webtoon.js",
       "iconURL": "https://www.webtoons.com/favicon.ico",
       "isNsfw": false,
-      "tags": ["Webtoon", "Vertical", "Official"],
+      "tags": [
+        "Webtoon",
+        "Vertical",
+        "Official"
+      ],
       "description": "LINE Webtoon vertical scroll scraper."
     },
     {
@@ -215,7 +284,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/tapas.js",
       "iconURL": "https://tapas.io/favicon.ico",
       "isNsfw": false,
-      "tags": ["Webtoon", "Vertical", "Comics"],
+      "tags": [
+        "Webtoon",
+        "Vertical",
+        "Comics"
+      ],
       "description": "Tapas vertical comic scraper."
     },
     {
@@ -227,31 +300,43 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/nhentai.js",
       "iconURL": "https://nhentai.net/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi", "API"],
+      "tags": [
+        "18+",
+        "Doujinshi",
+        "API"
+      ],
       "description": "Live nhentai API v2 with English default, Japanese 2nd, and full include/exclude tag filters."
     },
     {
       "id": "org.hentai2read.en",
       "name": "Hentai2Read",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "language": "en",
       "baseURL": "https://hentai2read.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hentai2read.js",
       "iconURL": "https://hentai2read.com/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi", "Hentai"],
+      "tags": [
+        "18+",
+        "Doujinshi",
+        "Hentai"
+      ],
       "description": "Hentai2Read with separate Popular & Latest feeds and -tag exclusion."
     },
     {
       "id": "org.hentairead.en",
       "name": "HentaiRead",
-      "version": "1.1.2",
+      "version": "1.2.0",
       "language": "en",
       "baseURL": "https://hentairead.io",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hentairead.js",
       "iconURL": "https://hentairead.io/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi", "Manhwa"],
+      "tags": [
+        "18+",
+        "Doujinshi",
+        "Manhwa"
+      ],
       "description": "Live hentairead.io scraper with genres and chapter release dates."
     },
     {
@@ -263,7 +348,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/threehentai.js",
       "iconURL": "https://3hentai.net/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi", "Fast"],
+      "tags": [
+        "18+",
+        "Doujinshi",
+        "Fast"
+      ],
       "description": "Live 3Hentai scraper with full include/exclude tag filters."
     },
     {
@@ -275,7 +364,10 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/nhentai_xxx.js",
       "iconURL": "https://nhentai.xxx/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi"],
+      "tags": [
+        "18+",
+        "Doujinshi"
+      ],
       "description": "nhentai.xxx scraper with SVG placeholder skipping and full filters."
     },
     {
@@ -287,7 +379,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/toonily.js",
       "iconURL": "https://toonily.com/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Manhwa", "Webtoon"],
+      "tags": [
+        "18+",
+        "Manhwa",
+        "Webtoon"
+      ],
       "description": "Toonily mature webtoon scraper with cookie bypass."
     },
     {
@@ -299,7 +395,10 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hentaifox.js",
       "iconURL": "https://hentaifox.com/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi"],
+      "tags": [
+        "18+",
+        "Doujinshi"
+      ],
       "description": "HentaiFox standalone scraper with include/exclude tag filters."
     },
     {
@@ -311,7 +410,10 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/imhentai.js",
       "iconURL": "https://imhentai.xxx/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi"],
+      "tags": [
+        "18+",
+        "Doujinshi"
+      ],
       "description": "IMHentai standalone scraper with language & tag filters."
     },
     {
@@ -323,7 +425,10 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/asmhentai.js",
       "iconURL": "https://asmhentai.com/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi"],
+      "tags": [
+        "18+",
+        "Doujinshi"
+      ],
       "description": "AsmHentai standalone scraper with include/exclude tag filters."
     },
     {
@@ -335,7 +440,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/ehentai.js",
       "iconURL": "https://e-hentai.org/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi", "Large Catalog"],
+      "tags": [
+        "18+",
+        "Doujinshi",
+        "Large Catalog"
+      ],
       "description": "E-Hentai standalone scraper with tag, artist, group & exclude filters."
     },
     {
@@ -347,7 +456,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hitomi.js",
       "iconURL": "https://hitomi.la/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Doujinshi", "WebView"],
+      "tags": [
+        "18+",
+        "Doujinshi",
+        "WebView"
+      ],
       "description": "Hitomi.la standalone scraper using WebView rendering & galleryinfo API."
     },
     {
@@ -359,7 +472,11 @@
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/manga18fx.js",
       "iconURL": "https://manga18fx.com/favicon.ico",
       "isNsfw": true,
-      "tags": ["18+", "Manhwa", "Mature"],
+      "tags": [
+        "18+",
+        "Manhwa",
+        "Mature"
+      ],
       "description": "Manga18fx standalone scraper with genre & sort filters."
     }
   ]

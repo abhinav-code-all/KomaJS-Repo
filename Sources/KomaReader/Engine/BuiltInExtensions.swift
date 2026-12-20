@@ -538,8 +538,20 @@ public enum BuiltInExtensions {
         return parsed;
     }
 
-    function getPopular(page) { return fetchAndParseCards(`${BASE}/browse/comics?page=${page}&order=popular`); }
-    function getLatest(page) { return fetchAndParseCards(`${BASE}/browse/comics?page=${page}&order=update`); }
+    function getPopular(page) {
+        if (page === 1) {
+            const ranked = fetchAndParseCards(`${BASE}/series-ranking`);
+            if (ranked !== "[]") return ranked;
+        }
+        const browse = fetchAndParseCards(`${BASE}/browse/comics?page=${page}&order=popular`);
+        if (browse !== "[]") return browse;
+        return fetchAndParseCards(`${BASE}/series?page=${page}&order=popular`);
+    }
+    function getLatest(page) {
+        const browse = fetchAndParseCards(`${BASE}/browse/comics?page=${page}&order=update`);
+        if (browse !== "[]") return browse;
+        return fetchAndParseCards(`${BASE}/series?page=${page}&order=update`);
+    }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
@@ -610,30 +622,50 @@ public enum BuiltInExtensions {
         const slug = slugMatch ? slugMatch[1] : "";
         let html = httpGet(url, hdrs);
         let links = JSON.parse(htmlSelect(html, "a[href*='/chapter/'], a[href*='/chapter-'], li a[href*='chapter']") || "[]");
-        if (links.length === 0) {
-            html = webViewGet(url);
-            links = JSON.parse(htmlSelect(html, "a[href*='/chapter/'], a[href*='/chapter-'], li a[href*='chapter']") || "[]");
+        // Asura hydrates the full chapter list client-side; SSR often includes only First + Latest preview links
+        if (links.length <= 5) {
+            const wvHtml = webViewGet(url);
+            const wvLinks = JSON.parse(htmlSelect(wvHtml, "a[href*='/chapter/'], a[href*='/chapter-'], li a[href*='chapter']") || "[]");
+            if (wvLinks.length > links.length) {
+                html = wvHtml;
+                links = wvLinks;
+            }
         }
-        const seen = {};
-        const chapters = [];
+        const byNum = {};
+        const fallback = [];
         for (const el of links) {
             const href = absUrl(el.attrs && el.attrs.href);
-            if (!href || seen[href]) continue;
+            if (!href) continue;
             if (slug && !href.includes(slug)) continue;
-            seen[href] = true;
             const rawText = (el.text || "").trim();
-            const dateMatch = rawText.match(/(\\d+\\s+(?:min|minute|hour|day|week|month|year)s?\\s+ago|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{1,2},?\\s+\\d{4})/i);
-            const title = rawText.replace(dateMatch ? dateMatch[0] : "", "").trim() || "Chapter";
-            const m = title.match(/Chapter\\s*(\\d+(?:\\.\\d+)?)|(\\d+(?:\\.\\d+)?)/i);
-            const num = m ? parseFloat(m[1] || m[2]) : 0;
-            chapters.push({
+            const dateMatch = rawText.match(/(\\d+\\s+(?:min|minute|hour|day|week|month|year)s?\\s+ago|last\\s+week|yesterday|today|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{1,2},?\\s+\\d{4})/i);
+            const cleanedText = rawText.replace(dateMatch ? dateMatch[0] : "", "").trim();
+            // Prefer chapter number from URL path (/chapter/48) over link text
+            const urlNum = href.match(/\\/chapter[\\/-](\\d+(?:\\.\\d+)?)/i);
+            const textNum = cleanedText.match(/Chapter\\s*(\\d+(?:\\.\\d+)?)|(\\d+(?:\\.\\d+)?)/i);
+            const num = urlNum ? parseFloat(urlNum[1]) : (textNum ? parseFloat(textNum[1] || textNum[2]) : NaN);
+            const title = (!cleanedText || cleanedText.toLowerCase() === "first chapter" || cleanedText.toLowerCase() === "latest chapter")
+                ? (isNaN(num) ? "Chapter" : `Chapter ${num}`)
+                : cleanedText;
+            const entry = {
                 id: href,
                 title: title,
-                chapterNumber: num,
+                chapterNumber: isNaN(num) ? 0 : num,
                 scanlator: "Asura Scans",
                 uploadedAt: dateMatch ? dateMatch[0] : null
-            });
+            };
+            if (!isNaN(num)) {
+                const key = String(num);
+                const prev = byNum[key];
+                if (!prev || (!prev.uploadedAt && entry.uploadedAt)) {
+                    byNum[key] = entry;
+                }
+            } else {
+                fallback.push(entry);
+            }
         }
+        const chapters = Object.values(byNum).concat(fallback);
+        chapters.sort((a, b) => b.chapterNumber - a.chapterNumber);
         return JSON.stringify(chapters);
     }
 
@@ -1143,6 +1175,7 @@ public enum BuiltInExtensions {
     // MARK: - 6. MangaKakalot (Replaces encrypted MangaFire — Live mangakakalot.gg)
     private static let mangaKakalotScript = """
     const BASE = "https://www.mangakakalot.gg";
+    const MIRRORS = ["https://www.mangakakalot.gg", "https://www.natomanga.com", "https://www.nelomanga.net"];
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
@@ -1216,34 +1249,36 @@ public enum BuiltInExtensions {
     }
 
     function fetchList(url) {
-        let html = httpGet(url, HEADERS);
-        let parsed = parseList(html);
-        if (parsed === "[]") {
-            html = webViewGet(url);
+        for (const mirror of MIRRORS) {
+            const candidate = url.replace(BASE, mirror);
+            const hdrs = JSON.stringify({ "Referer": mirror + "/" });
+            let html = httpGet(candidate, hdrs);
+            let parsed = parseList(html);
+            if (parsed !== "[]") return parsed;
+            html = webViewGet(candidate);
             parsed = parseList(html);
+            if (parsed !== "[]") return parsed;
         }
-        return parsed;
+        return "[]";
     }
 
-    function getPopular(page) { 
-        return fetchList(`${BASE}/manga-list/hot-manga?page=${page}`); 
+    function getPopular(page) {
+        return fetchList(`${BASE}/manga-list/hot-manga?page=${page}`);
     }
-    function getLatest(page) { 
-        return fetchList(`${BASE}/manga-list/latest-manga?page=${page}`); 
+    function getLatest(page) {
+        return fetchList(`${BASE}/manga-list/latest-manga?page=${page}`);
     }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
         const type = f.sort === "Latest" ? "latest" : "topview";
-        const state = f.status === "Ongoing" ? "ongoing" : (f.status === "Completed" ? "completed" : "all");
-        // Handle types array (map to state for Kakalot-style sites)
+        let state = f.status === "Ongoing" ? "ongoing" : (f.status === "Completed" ? "completed" : "all");
         if (Array.isArray(f.types) && f.types.length > 0) {
             f.types.forEach(t => {
                 const stateMap = { "Ongoing": "ongoing", "Completed": "completed", "Hiatus": "hiatus" };
                 if (stateMap[t]) state = stateMap[t];
             });
         }
-        let url = `${BASE}/manga-list/type=${type}&state=${state}&page=${page}`;
         if (Array.isArray(f.genres) && f.genres.length > 0) {
             const slug = f.genres[0].toLowerCase().replace(/\\s+/g, "-");
             return fetchList(`${BASE}/genre/${slug}?page=${page}&type=${type}&state=${state}`);
@@ -2100,7 +2135,11 @@ public enum BuiltInExtensions {
 
     function parseCards(html) {
         if (!html) return "[]";
-        const links = JSON.parse(htmlSelect(html, "a[href*='/original/'], a[href*='/doujinshi/'], a[href*='/manga/'], a[href*='/imageset/']") || "[]");
+        // Scope to main directory cards first so sidebar popular widgets never pollute Latest
+        const gridCards = JSON.parse(htmlSelect(html, "div.book-grid-item, div.img-container, div.block-content div.js-book-grid > div") || "[]");
+        const links = gridCards.length > 0
+            ? gridCards.flatMap(c => JSON.parse(htmlSelect(c.html, "a[href*='/original/'], a[href*='/doujinshi/'], a[href*='/manga/'], a[href*='/imageset/'], a.title") || "[]"))
+            : JSON.parse(htmlSelect(html, "a[href*='/original/'], a[href*='/doujinshi/'], a[href*='/manga/'], a[href*='/imageset/']") || "[]");
         const seen = {};
         const items = [];
         for (const el of links) {
@@ -2131,17 +2170,11 @@ public enum BuiltInExtensions {
     }
 
     function getPopular(page) {
-        // Distinct path for Popular vs Latest
-        const direct = fetchCards(`${BASE}/hentai-list/all/any/all/most-popular/${page}/`);
-        if (direct !== "[]") return direct;
-        return fetchCards(`${BASE}/browse?sort=most-popular&page=${page}`);
+        return fetchCards(`${BASE}/hentai-list/all/any/all/most-popular/${page}`);
     }
-    
+
     function getLatest(page) {
-        // Distinct path for Latest updates
-        const direct = fetchCards(`${BASE}/hentai-list/all/any/all/last-updated/${page}/`);
-        if (direct !== "[]") return direct;
-        return fetchCards(`${BASE}/browse?sort=last-updated&page=${page}`);
+        return fetchCards(`${BASE}/hentai-list/all/any/all/last-updated/${page}`);
     }
 
     function getFiltered(filtersJSON, page) {
@@ -2256,7 +2289,8 @@ public enum BuiltInExtensions {
 
     // MARK: - 11. HentaiRead (18+ Built-in — Live hentairead.io)
     private static let hentaiReadScript = """
-    const BASE = "https://hentairead.io";
+    const BASE = "https://hentairead.com";
+    const FALLBACK_BASE = "https://hentairead.io";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
@@ -2344,8 +2378,20 @@ public enum BuiltInExtensions {
         return parsed;
     }
 
-    function getPopular(page) { return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=views`); }
-    function getLatest(page) { return fetchCards(`${BASE}/manga/page/${page}/?m_orderby=latest`); }
+    function getPopular(page) {
+        const primary = fetchCards(`${BASE}/hentai-list/all/any/all/most-popular/${page}/`);
+        if (primary !== "[]") return primary;
+        const alt = fetchCards(`${BASE}/top-hentai/?page=${page}`);
+        if (alt !== "[]") return alt;
+        return fetchCards(`${FALLBACK_BASE}/manga/page/${page}/?m_orderby=views`);
+    }
+    function getLatest(page) {
+        const primary = fetchCards(`${BASE}/hentai-list/all/any/all/last-updated/${page}/`);
+        if (primary !== "[]") return primary;
+        const alt = fetchCards(`${BASE}/hentai-list/?page=${page}&sort=new`);
+        if (alt !== "[]") return alt;
+        return fetchCards(`${FALLBACK_BASE}/manga/page/${page}/?m_orderby=latest`);
+    }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");

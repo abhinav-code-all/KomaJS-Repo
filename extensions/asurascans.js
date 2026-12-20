@@ -1,19 +1,31 @@
-﻿// @id org.asurascans.en
-// @name Asura Scans
-// @version 1.4.1
-// @language en
-// @baseURL https://asurascans.com
-// @iconURL https://asurascans.com/favicon.ico
-// @nsfw false
+
     const BASE = "https://asurascans.com";
     const BLOCKED_GENRES = ["bookmark", "follow", "share", "discord", "reddit", "weekly", "monthly", "all", "resources", "search", "login", "register", "home", "series", "comics", "novels", "ebooks", "guilds"];
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Action", "Adventure", "Comedy", "Drama", "Fantasy", "Martial Arts", "Mystery", "Romance", "Sci-Fi", "Supernatural"],
-            themes: ["Isekai", "Murim", "Regression", "Reincarnation", "System", "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons"],
+            genres: [
+                "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror",
+                "Mystery", "Psychological", "Romance", "Sci-Fi", "Slice of Life",
+                "Sports", "Supernatural", "Thriller", "Martial Arts", "Murim",
+                "Isekai", "Reincarnation", "Regression", "System", "Tower/Dungeon",
+                "Academy", "Magic", "Monsters", "Demons", "Villainess", "Ecchi",
+                "Harem", "Yuri", "Yaoi", "Tragedy", "Office Workers"
+            ],
+            themes: [
+                "Isekai", "Murim", "Regression", "Reincarnation", "System",
+                "Tower/Dungeon", "Academy", "Magic", "Monsters", "Demons",
+                "Time Travel", "Office Workers", "Sports", "Tragedy", "Yuri",
+                "Yaoi", "Ecchi", "Harem", "Psychological", "Mystery",
+                "Adventure", "Horror", "Slice of Life", "Romance", "Sci-Fi",
+                "Supernatural", "Thriller", "Martial Arts", "Comedy", "Drama",
+                "Action", "Adventure", "Fantasy"
+            ],
+            types: ["All", "Ongoing", "Completed", "Hiatus"],
             statuses: ["Any", "Ongoing", "Completed", "Hiatus"],
-            sorts: ["Popular", "Latest", "Top Rated", "A-Z"]
+            sorts: ["Popular", "Latest", "Top Rated", "A-Z"],
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true
         });
     }
 
@@ -45,12 +57,17 @@
             const rawCover = imgs[0].attrs && (imgs[0].attrs.src || imgs[0].attrs["data-src"]);
             if (!rawCover || rawCover.startsWith("data:") || rawCover.includes("logo")) continue;
             const cover = absUrl(rawCover);
+            // Skip rating badges and numeric-only titles
             let title = (el.attrs && el.attrs.title) || "";
+            if (!title || /^[0-9.]+$/.test(title) || title.toLowerCase().includes("rating") || title.toLowerCase().includes("review")) {
+                title = "";
+            }
             if (!title) {
                 const spans = JSON.parse(htmlSelect(el.html, "h3, h4, span.font-bold, span.text-sm.font-bold, h2, div.title") || "[]");
                 for (const sp of spans) {
                     const t = (sp.text || "").trim();
-                    if (t && t.length > 1 && !t.toLowerCase().includes("chapter") && !/^[0-9.]+$/.test(t)) {
+                    // Filter out numeric values, rating badges, and chapter labels
+                    if (t && t.length > 1 && !t.toLowerCase().includes("chapter") && !/^[0-9.]+$/.test(t) && !/^\d+\.\d+$/.test(t)) {
                         title = t;
                         break;
                     }
@@ -58,7 +75,7 @@
             }
             if (!title) title = (imgs[0].attrs && imgs[0].attrs.alt) || "";
             title = (title || "").trim();
-            if (!title) continue;
+            if (!title || /^[0-9.]+$/.test(title)) continue;
             seen[id] = true;
             items.push({ id: id, title: title, coverURL: cover, status: null });
         }
@@ -76,8 +93,20 @@
         return parsed;
     }
 
-    function getPopular(page) { return fetchAndParseCards(`${BASE}/browse/comics?page=${page}&order=popular`); }
-    function getLatest(page) { return fetchAndParseCards(`${BASE}/browse/comics?page=${page}&order=update`); }
+    function getPopular(page) {
+        if (page === 1) {
+            const ranked = fetchAndParseCards(`${BASE}/series-ranking`);
+            if (ranked !== "[]") return ranked;
+        }
+        const browse = fetchAndParseCards(`${BASE}/browse/comics?page=${page}&order=popular`);
+        if (browse !== "[]") return browse;
+        return fetchAndParseCards(`${BASE}/series?page=${page}&order=popular`);
+    }
+    function getLatest(page) {
+        const browse = fetchAndParseCards(`${BASE}/browse/comics?page=${page}&order=update`);
+        if (browse !== "[]") return browse;
+        return fetchAndParseCards(`${BASE}/series?page=${page}&order=update`);
+    }
 
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
@@ -86,6 +115,9 @@
         if (f.status && f.status !== "Any") url += `&status=${f.status.toLowerCase()}`;
         if (Array.isArray(f.genres) && f.genres.length > 0) {
             url += `&genres=${encodeURIComponent(f.genres.map(g => g.toLowerCase()).join(","))}`;
+        }
+        if (Array.isArray(f.themes) && f.themes.length > 0) {
+            url += `&themes=${encodeURIComponent(f.themes.map(t => t.toLowerCase()).join(","))}`;
         }
         return fetchAndParseCards(url);
     }
@@ -96,10 +128,22 @@
         const url = absUrl(id.replace("asuracomic.net", "asurascans.com"));
         const hdrs = JSON.stringify({ "Referer": BASE + "/" });
         let html = httpGet(url, hdrs);
-        let titles = JSON.parse(htmlSelect(html, "h1, span.text-xl.font-bold, h2.title, div.series-title") || "[]");
+        // Try multiple title selectors, prioritizing actual title elements over rating badges
+        let titles = JSON.parse(htmlSelect(html, "div.title h1, h1, h1.title, h2, span.title, div.series-title h1, h1.manga-title") || "[]");
+        // Filter out numeric-only titles and rating badges
+        const ratingPattern = /^[0-9]+\.?[0-9]*$/;
+        for (let i = 0; i < titles.length; i++) {
+            const t = titles[i].text ? titles[i].text.trim() : "";
+            if (t && t.length > 1 && !ratingPattern.test(t) && !t.toLowerCase().includes("rating") && !t.toLowerCase().includes("review") && !t.toLowerCase().includes("chapter")) {
+                titles[i].text = t;
+            } else {
+                titles.splice(i, 1);
+                i--;
+            }
+        }
         if (titles.length === 0) {
             html = webViewGet(url);
-            titles = JSON.parse(htmlSelect(html, "h1, span.text-xl.font-bold, h2.title, div.series-title") || "[]");
+            titles = JSON.parse(htmlSelect(html, "div.title h1, h1, h1.title, h2, span.title, div.series-title h1, h1.manga-title") || "[]");
         }
         const covers = JSON.parse(htmlSelect(html, "img[src*='covers'], img[alt*='poster'], main img, div.cover img") || "[]");
         let coverURL = null;
@@ -133,30 +177,50 @@
         const slug = slugMatch ? slugMatch[1] : "";
         let html = httpGet(url, hdrs);
         let links = JSON.parse(htmlSelect(html, "a[href*='/chapter/'], a[href*='/chapter-'], li a[href*='chapter']") || "[]");
-        if (links.length === 0) {
-            html = webViewGet(url);
-            links = JSON.parse(htmlSelect(html, "a[href*='/chapter/'], a[href*='/chapter-'], li a[href*='chapter']") || "[]");
+        // Asura hydrates the full chapter list client-side; SSR often includes only First + Latest preview links
+        if (links.length <= 5) {
+            const wvHtml = webViewGet(url);
+            const wvLinks = JSON.parse(htmlSelect(wvHtml, "a[href*='/chapter/'], a[href*='/chapter-'], li a[href*='chapter']") || "[]");
+            if (wvLinks.length > links.length) {
+                html = wvHtml;
+                links = wvLinks;
+            }
         }
-        const seen = {};
-        const chapters = [];
+        const byNum = {};
+        const fallback = [];
         for (const el of links) {
             const href = absUrl(el.attrs && el.attrs.href);
-            if (!href || seen[href]) continue;
+            if (!href) continue;
             if (slug && !href.includes(slug)) continue;
-            seen[href] = true;
             const rawText = (el.text || "").trim();
-            const dateMatch = rawText.match(/(\d+\s+(?:min|minute|hour|day|week|month|year)s?\s+ago|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})/i);
-            const title = rawText.replace(dateMatch ? dateMatch[0] : "", "").trim() || "Chapter";
-            const m = title.match(/Chapter\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)/i);
-            const num = m ? parseFloat(m[1] || m[2]) : 0;
-            chapters.push({
+            const dateMatch = rawText.match(/(\d+\s+(?:min|minute|hour|day|week|month|year)s?\s+ago|last\s+week|yesterday|today|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})/i);
+            const cleanedText = rawText.replace(dateMatch ? dateMatch[0] : "", "").trim();
+            // Prefer chapter number from URL path (/chapter/48) over link text
+            const urlNum = href.match(/\/chapter[\/-](\d+(?:\.\d+)?)/i);
+            const textNum = cleanedText.match(/Chapter\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)/i);
+            const num = urlNum ? parseFloat(urlNum[1]) : (textNum ? parseFloat(textNum[1] || textNum[2]) : NaN);
+            const title = (!cleanedText || cleanedText.toLowerCase() === "first chapter" || cleanedText.toLowerCase() === "latest chapter")
+                ? (isNaN(num) ? "Chapter" : `Chapter ${num}`)
+                : cleanedText;
+            const entry = {
                 id: href,
                 title: title,
-                chapterNumber: num,
+                chapterNumber: isNaN(num) ? 0 : num,
                 scanlator: "Asura Scans",
                 uploadedAt: dateMatch ? dateMatch[0] : null
-            });
+            };
+            if (!isNaN(num)) {
+                const key = String(num);
+                const prev = byNum[key];
+                if (!prev || (!prev.uploadedAt && entry.uploadedAt)) {
+                    byNum[key] = entry;
+                }
+            } else {
+                fallback.push(entry);
+            }
         }
+        const chapters = Object.values(byNum).concat(fallback);
+        chapters.sort((a, b) => b.chapterNumber - a.chapterNumber);
         return JSON.stringify(chapters);
     }
 
