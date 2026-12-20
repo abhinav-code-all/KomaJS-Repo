@@ -447,7 +447,7 @@ public enum BuiltInExtensions {
     """#
 
     // MARK: - 2. Asura Scans (Live asurascans.com /browse/comics)
-    private static let asuraScansScript = #"""
+    private static let asuraScansScript = ##"""
 
     const BASE = "https://asurascans.com";
     const BLOCKED_GENRES = ["bookmark", "follow", "share", "discord", "reddit", "weekly", "monthly", "all", "resources", "search", "login", "register", "home", "series", "comics", "novels", "ebooks", "guilds"];
@@ -688,7 +688,7 @@ public enum BuiltInExtensions {
         }
         return JSON.stringify(pages);
     }
-    """#
+    """##
 
     // MARK: - 3. MangaPill
     private static let mangaPillScript = #"""
