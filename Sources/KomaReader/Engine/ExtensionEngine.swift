@@ -30,7 +30,7 @@ public enum RepoInstallOutcome: Sendable {
     case tachiyomiRepo(repoURL: String, entries: [TachiyomiRepoExtension], matchedBuiltIns: [ExtensionSource])
 }
 
-private final class ContextState {
+private final class ContextState: @unchecked Sendable {
     let context: JSContext
     let lock = NSLock()
     var lastError: String?

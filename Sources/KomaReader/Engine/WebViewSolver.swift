@@ -93,7 +93,7 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
-            guard let self, let cont = self.continuation else { return }
+            guard let self, self.continuation != nil else { return }
             var html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
             let lower = html.lowercased()
             let isChallenge = lower.contains("just a moment")

@@ -496,6 +496,7 @@ public struct SourceFeedView: View {
     public let sourceName: String
     public let baseURL: String
 
+    @State private var results: [Manga] = []
     @State private var feedMode: FeedMode = .popular
     @State private var searchText = ""
     @State private var isLoading = false
@@ -614,10 +615,13 @@ public struct SourceFeedView: View {
         .task(id: feedState.feedKey) {
             // Check if we have cached results before loading
             let key = makeCacheKey()
-            if feedCache.hasCachedResults(for: key) && results.count > 0 {
-                // Data exists in cache, restore scroll position
+            if feedCache.hasCachedResults(for: key) {
+                if results.isEmpty {
+                    results = feedCache.results
+                    currentPage = feedCache.currentPage
+                    hasMorePages = feedCache.hasMorePages
+                }
                 feedState.load(key: key, page: currentPage)
-                // Restore scroll position
                 let (mangaId, offset) = feedCache.savedScrollPosition
                 scrollPositionTracker.updatePosition(id: mangaId, offset: offset)
                 return
@@ -679,6 +683,7 @@ public struct SourceFeedView: View {
             let fetched = try await fetchPage(1, isSearch: isSearch)
             results = fetched
             hasMorePages = !fetched.isEmpty
+            feedCache.load(key: makeCacheKey(), results: fetched, page: 1, hasMore: hasMorePages)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -703,6 +708,7 @@ public struct SourceFeedView: View {
             } else {
                 results.append(contentsOf: newItems)
                 currentPage = nextPage
+                feedCache.load(key: makeCacheKey(), results: results, page: currentPage, hasMore: hasMorePages)
             }
         } catch {
             hasMorePages = false

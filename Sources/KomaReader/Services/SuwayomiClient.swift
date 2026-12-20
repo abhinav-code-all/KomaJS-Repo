@@ -23,7 +23,7 @@ public final class SuwayomiClient {
     public var sources: [SuwayomiSource] = []
     public var extensions: [SuwayomiExtension] = []
 
-    public static let sourcePrefix = "suwayomi::"
+    public nonisolated static let sourcePrefix = "suwayomi::"
 
     private let session: URLSession
 
