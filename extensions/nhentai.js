@@ -4,28 +4,131 @@
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: [
-                "Big Breasts", "Sole Female", "Sole Male", "Full Color", "Uncensored", "Milf",
-                "Stockings", "Nakadashi", "Schoolgirl Uniform", "Anal", "Blowjob", "Ahegao",
-                "Netorare", "Yuri", "Yaoi", "Incest", "Mind Break", "Paizuri", "Femdom",
-                "Bondage", "Paizuri", "Creampies", "Squirting", "Orgasm", "Vaginal", "Anal",
-                "Oral", "Manual", "Futomari", "Tentacles", "Gape", "Gore", "Violence",
-                "Horror", "Comedy", "Sadistic", "Masochistic", "Group", "Shotacon", "Lolicon",
-                "Tsundere", "Yandere", "Blonde", "Redhead", "Blue Eyes", "Black Hair",
-                "Green Eyes", "Long Hair", "Short Hair", "Horns", "Tail", "Wings", "Furry",
-                "Monster", "Alien", "Robot", "Cyborg", "Demon", "Angel", "Succubus",
-                "Vampire", "Witch", "Nekodama", "Blood", "Scar", "Tattoo", "Piercing",
-                "Barefoot", "Bandages", "Boots", "Gloves", "Handcuffs", "Chains", "Rope"
-            ],
-            themes: [
-                "Isekai", "Fantasy", "Monster Girl", "Demon", "Elf", "Academy", "Office Workers",
-                "Time Stop", "Time Travel", "Time Loop", "Reincarnation", "Regression",
-                "Alternate World", "Parallel World", "Game World", "VR", "Virtual Reality",
-                "School Life", "Club Activities", "Sports", "Music", "Idol", "Idol Group",
-                "Historical", "Medieval", "Modern", "Sci-Fi", "Cyberpunk", "Dystopia",
-                "Post-Apocalyptic", "Magic", "Summoning", "Battle", "War", "Conquest",
-                "Adventure", "Exploration", "Treasure Hunt", "Treasure", "Gold", "Jewels",
-                "Comedy", "Parody", "Parody", "Parody", "Parody", "Parody"
+            genres: [],
+            themes: [],
+            tags: [
+                "ahegao",
+                "ai generated",
+                "anal",
+                "anal intercourse",
+                "anthology",
+                "bald",
+                "bbm",
+                "bbw",
+                "beauty mark",
+                "big areolae",
+                "big ass",
+                "big breasts",
+                "big penis",
+                "bikini",
+                "blackmail",
+                "blindfold",
+                "blowjob",
+                "bodystocking",
+                "bondage",
+                "bukkake",
+                "bunny girl",
+                "catgirl",
+                "cheating",
+                "collar",
+                "condom",
+                "crossdressing",
+                "cunnilingus",
+                "dark skin",
+                "defloration",
+                "demon girl",
+                "dilf",
+                "double penetration",
+                "drugs",
+                "elf",
+                "exhibitionism",
+                "fairy",
+                "females only",
+                "femdom",
+                "filming",
+                "fingering",
+                "footjob",
+                "full censorship",
+                "full color",
+                "futanari",
+                "gag",
+                "garter belt",
+                "gender bender",
+                "glasses",
+                "glory hole",
+                "gloves",
+                "gothic lolita",
+                "group",
+                "gyaru",
+                "hairy",
+                "handjob",
+                "harem",
+                "horns",
+                "huge breasts",
+                "impregnation",
+                "incest",
+                "kemonomimi",
+                "kimono",
+                "kissing",
+                "lactation",
+                "lingerie",
+                "maid",
+                "males only",
+                "masturbation",
+                "mermaid",
+                "milf",
+                "mind break",
+                "mind control",
+                "mosaic censorship",
+                "mother",
+                "multi-work series",
+                "muscle",
+                "nakadashi",
+                "netorare",
+                "no penetration",
+                "pantyhose",
+                "paizuri",
+                "piercing",
+                "ponytail",
+                "pregnant",
+                "prostitution",
+                "rough translation",
+                "saliva",
+                "schoolboy uniform",
+                "schoolgirl uniform",
+                "sex toys",
+                "sister",
+                "sleeping",
+                "slime girl",
+                "small breasts",
+                "sole female",
+                "sole male",
+                "squirting",
+                "stockings",
+                "stomach deformation",
+                "story arc",
+                "sweating",
+                "swimsuit",
+                "tail",
+                "tankoubon",
+                "tanlines",
+                "teacher",
+                "tentacles",
+                "tights",
+                "tomgirl",
+                "transparent clothing",
+                "twintails",
+                "uncensored",
+                "unusual pupils",
+                "urination",
+                "very long hair",
+                "virginity",
+                "whip",
+                "x-ray",
+                "yaoi",
+                "yuri",
+                "ffm threesome",
+                "mmf threesome"
             ],
             types: ["All", "Doujinshi", "Manga", "Artist CG", "Game CG", "Image Set"],
             statuses: ["Any", "Completed"],
@@ -155,22 +258,52 @@
         return mapV2List(safeJSON(httpGet(url, null), {}));
     }
 
+    function getCDNBase() {
+        const cdn = safeJSON(httpGet(`${API}/cdn`, null), {});
+        const imgs = cdn.image_servers || cdn.images || [];
+        if (Array.isArray(imgs) && imgs.length > 0 && typeof imgs[0] === "string") {
+            return imgs[0].replace(/\/+$/, "");
+        }
+        return "https://i.nhentai.net";
+    }
+
     function getMangaDetails(id) {
         const gid = String(id).replace(/[^0-9]/g, "");
-        const g = safeJSON(httpGet(`${API}/galleries/${gid}`, null), {});
+        let g = safeJSON(httpGet(`${API}/galleries/${gid}`, null), {});
+        if (!g || (!g.id && !g.title && !g.english_title)) {
+            // Fallback to scraping HTML via WebView if API v2 rate-limits
+            const html = webViewGet(`${BASE}/g/${gid}/`);
+            const h1s = JSON.parse(htmlSelect(html, "h1.title, h1") || "[]");
+            const covers = JSON.parse(htmlSelect(html, "div#cover img, img[data-src*='cover']") || "[]");
+            const tagEls = JSON.parse(htmlSelect(html, "a[href*='/tag/'] span.name, a[href*='/tag/']") || "[]");
+            const artistEls = JSON.parse(htmlSelect(html, "a[href*='/artist/'] span.name, a[href*='/artist/']") || "[]");
+            const groupEls = JSON.parse(htmlSelect(html, "a[href*='/group/'] span.name, a[href*='/group/']") || "[]");
+            const rawCover = covers.length > 0 ? (covers[0].attrs["data-src"] || covers[0].attrs.src || null) : null;
+            const summaryParts = [];
+            if (groupEls.length > 0) summaryParts.push(`Group: ${groupEls[0].text.trim()}`);
+            return JSON.stringify({
+                id: gid || id,
+                title: h1s.length > 0 ? h1s[0].text.trim() : `Gallery #${gid}`,
+                coverURL: rawCover,
+                author: artistEls.length > 0 ? artistEls[0].text.trim() : null,
+                status: "completed",
+                summary: summaryParts.join(" • "),
+                genres: Array.from(new Set(tagEls.map(t => t.text.trim()).filter(Boolean)))
+            });
+        }
         const tags = (g.tags || []).map(t => t.name).filter(Boolean);
         const artistTag = (g.tags || []).find(t => t.type === "artist");
         const groupTag = (g.tags || []).find(t => t.type === "group");
         const thumb = g.thumbnail
-            ? (g.thumbnail.startsWith("http") ? g.thumbnail : `https://t.nhentai.net/${g.thumbnail}`)
-            : (g.cover && g.cover.path ? `https://t.nhentai.net/${g.cover.path}` : null);
+            ? (g.thumbnail.startsWith("http") ? g.thumbnail : `https://t.nhentai.net/${String(g.thumbnail).replace(/^\/+/, "")}`)
+            : (g.cover && g.cover.path ? `https://t.nhentai.net/${String(g.cover.path).replace(/^\/+/, "")}` : null);
         const metaParts = [];
         if (g.num_pages) metaParts.push(`${g.num_pages} pages`);
         if (groupTag && groupTag.name) metaParts.push(`Group: ${groupTag.name}`);
         if (g.num_favorites) metaParts.push(`♥ ${g.num_favorites}`);
         return JSON.stringify({
             id: gid || id,
-            title: (g.title && (g.title.english || g.title.japanese)) || g.english_title || `Gallery #${gid}`,
+            title: (g.title && (g.title.english || g.title.pretty || g.title.japanese)) || g.english_title || `Gallery #${gid}`,
             coverURL: thumb,
             author: artistTag ? artistTag.name : null,
             status: "completed",
@@ -203,9 +336,27 @@
         const gid = String(chapterId).replace(/[^0-9]/g, "");
         const g = safeJSON(httpGet(`${API}/galleries/${gid}`, null), {});
         const pagesArr = g.pages || [];
-        return JSON.stringify(pagesArr.map((p, idx) => {
-            const path = p.path || "";
-            const url = path.startsWith("http") ? path : `https://i.nhentai.net/${path}`;
-            return { index: idx, imageURL: url, headers: { "Referer": BASE + "/" } };
-        }).filter(p => p.imageURL.length > 22));
+        if (pagesArr.length > 0) {
+            const cdnBase = getCDNBase();
+            return JSON.stringify(pagesArr.map((p, idx) => {
+                const path = String(p.path || "").replace(/^\/+/, "");
+                const url = path.startsWith("http") ? path : `${cdnBase}/${path}`;
+                return { index: idx, imageURL: url, headers: { "Referer": BASE + "/" } };
+            }).filter(p => p.imageURL.length > 22));
+        }
+        // Fallback: scrape gallery page thumbnails via WebView
+        const html = webViewGet(`${BASE}/g/${gid}/`);
+        const imgs = JSON.parse(htmlSelect(html, "div.thumb-container img, a.gallerythumb img") || "[]");
+        const pages = [];
+        let idx = 0;
+        for (const img of imgs) {
+            const raw = (img.attrs && (img.attrs["data-src"] || img.attrs.src)) || "";
+            if (!raw || raw.startsWith("data:")) continue;
+            const full = raw
+                .replace(/^\/\//, "https://")
+                .replace(/\/\/t(\d*)\.nhentai\.net\//i, "//i$1.nhentai.net/")
+                .replace(/t\.(jpg|png|webp|jpeg)$/i, ".$1");
+            pages.push({ index: idx++, imageURL: full, headers: { "Referer": BASE + "/" } });
+        }
+        return JSON.stringify(pages);
     }

@@ -106,6 +106,13 @@ public final class LibraryStore {
         for source in sources where source.isEnabled {
             try? await ExtensionEngine.shared.register(source: source)
         }
+        // Automatically seed KomaJS Community Repo so all 30 extensions appear in Browse -> Extensions
+        let defaultRepo = "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/repo.json"
+        if !repoURLs.contains(defaultRepo), let url = URL(string: defaultRepo) {
+            repoURLs.append(defaultRepo)
+            save()
+            Task { _ = try? await self.addOrRefreshRepo(url: url) }
+        }
         performAutoBackupIfNeeded()
     }
 

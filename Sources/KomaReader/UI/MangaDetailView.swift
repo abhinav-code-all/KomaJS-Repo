@@ -289,10 +289,43 @@ public struct MangaDetailView: View {
                         .lineLimit(3)
 
                     if let author = manga.author, !author.isEmpty {
-                        Text(author)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        let baseURL = store.sources.first(where: { $0.id == manga.sourceId })?.baseURL ?? ""
+                        NavigationLink {
+                            SourceFeedView(
+                                sourceId: manga.sourceId,
+                                sourceName: sourceDisplayName,
+                                baseURL: baseURL,
+                                initialFilter: FilterSelection(artist: author)
+                            )
+                        } label: {
+                            Label("Artist: \(author)", systemImage: "person.fill")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let groupName = chapters.compactMap({ $0.scanlator }).first(where: {
+                        let t = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return !t.isEmpty && t.caseInsensitiveCompare(sourceDisplayName) != .orderedSame && t != "Local File"
+                    }) {
+                        let cleanGroup = groupName.replacingOccurrences(of: "Group: ", with: "")
+                        let baseURL = store.sources.first(where: { $0.id == manga.sourceId })?.baseURL ?? ""
+                        NavigationLink {
+                            SourceFeedView(
+                                sourceId: manga.sourceId,
+                                sourceName: sourceDisplayName,
+                                baseURL: baseURL,
+                                initialFilter: FilterSelection(group: cleanGroup)
+                            )
+                        } label: {
+                            Label("Group: \(cleanGroup)", systemImage: "person.2.fill")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     HStack(spacing: 6) {

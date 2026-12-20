@@ -294,7 +294,7 @@
     {
       "id": "org.nhentai.en",
       "name": "NHentai",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "language": "en",
       "baseURL": "https://nhentai.net",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/nhentai.js",
@@ -310,7 +310,7 @@
     {
       "id": "org.hentai2read.en",
       "name": "Hentai2Read",
-      "version": "1.2.1",
+      "version": "1.4.0",
       "language": "en",
       "baseURL": "https://hentai2read.com",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hentai2read.js",
@@ -326,7 +326,7 @@
     {
       "id": "org.hentairead.en",
       "name": "HentaiRead",
-      "version": "1.2.1",
+      "version": "1.3.0",
       "language": "en",
       "baseURL": "https://hentairead.io",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hentairead.js",
@@ -342,7 +342,7 @@
     {
       "id": "org.threehentai.en",
       "name": "3Hentai",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "language": "en",
       "baseURL": "https://3hentai.net",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/threehentai.js",
@@ -358,7 +358,7 @@
     {
       "id": "org.nhentaixxx.en",
       "name": "nhentai.xxx",
-      "version": "1.0.0",
+      "version": "1.2.0",
       "language": "en",
       "baseURL": "https://nhentai.xxx",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/nhentai_xxx.js",
@@ -450,7 +450,7 @@
     {
       "id": "org.hitomi.en",
       "name": "Hitomi",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "language": "en",
       "baseURL": "https://hitomi.la",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/hitomi.js",

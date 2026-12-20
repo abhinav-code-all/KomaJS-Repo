@@ -89,31 +89,33 @@ struct EnhancedFilterSheetView: View {
                     }
                 }
 
-                // Categories (Include / Exclude with live autocomplete)
-                Section("Categories & Metadata") {
-                    Button {
-                        showingGenrePicker = true
-                    } label: {
-                        LabeledContent {
-                            Text(summaryText(inc: selection.genres.count, exc: selection.excludedGenres.count))
-                                .foregroundStyle(.secondary)
+                // Categories (NSFW doujinshi sources focus on Tags/Artist/Group without SFW Genre/Theme clutter)
+                Section(schema.isDoujinshiSource ? "Tags, Artist & Group" : "Categories & Metadata") {
+                    if !schema.isDoujinshiSource {
+                        Button {
+                            showingGenrePicker = true
                         } label: {
-                            Label("Genres", systemImage: "book")
+                            LabeledContent {
+                                Text(summaryText(inc: selection.genres.count, exc: selection.excludedGenres.count))
+                                    .foregroundStyle(.secondary)
+                            } label: {
+                                Label("Genres", systemImage: "book")
+                            }
                         }
-                    }
-                    .foregroundStyle(.primary)
+                        .foregroundStyle(.primary)
 
-                    Button {
-                        showingThemePicker = true
-                    } label: {
-                        LabeledContent {
-                            Text(summaryText(inc: selection.themes.count, exc: selection.excludedThemes.count))
-                                .foregroundStyle(.secondary)
+                        Button {
+                            showingThemePicker = true
                         } label: {
-                            Label("Themes", systemImage: "sparkles")
+                            LabeledContent {
+                                Text(summaryText(inc: selection.themes.count, exc: selection.excludedThemes.count))
+                                    .foregroundStyle(.secondary)
+                            } label: {
+                                Label("Themes", systemImage: "sparkles")
+                            }
                         }
+                        .foregroundStyle(.primary)
                     }
-                    .foregroundStyle(.primary)
 
                     Button {
                         showingTagPicker = true
@@ -272,7 +274,9 @@ struct EnhancedFilterSheetView: View {
                 )
             }
             .sheet(isPresented: $showingTagPicker) {
-                let mergedTags = Array(Set((schema.tags ?? []) + (schema.genres ?? ExtensionFilterSchema.defaultGenres) + (schema.themes ?? []))).sorted()
+                let mergedTags = schema.isDoujinshiSource
+                    ? Array(Set((schema.tags ?? []) + (schema.genres ?? []))).sorted()
+                    : Array(Set((schema.tags ?? []) + (schema.genres ?? ExtensionFilterSchema.defaultGenres) + (schema.themes ?? []))).sorted()
                 TagPickerView(
                     title: "Tags",
                     kind: "tag",

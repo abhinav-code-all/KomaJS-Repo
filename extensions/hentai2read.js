@@ -4,32 +4,135 @@
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: [
-                "Big Breasts", "Milf", "Incest", "Full Color", "Uncensored", "Schoolgirl Uniform",
-                "Stockings", "Nakadashi", "Anal", "Blowjob", "Harem", "Romance", "Yuri", "Yaoi",
-                "Netorare", "Femdom", "Bondage", "Ahegao", "Paizuri", "Mind Break", "Creampies",
-                "Nekokomi", "Group", "Shotacon", "Lolicon", "Tsundere", "Yandere", "Blonde",
-                "Redhead", "Blue Eyes", "Black Hair", "Green Eyes", "Long Hair", "Short Hair",
-                "Horns", "Tail", "Wings", "Furry", "Monster", "Alien", "Robot", "Cyborg", "Demon",
-                "Angel", "Succubus", "Vampire", "Witch", "Nekodama", "Blood", "Scar", "Tattoo",
-                "Piercing", "Barefoot", "Bandages", "Boots", "Gloves", "Handcuffs", "Chains", "Rope",
-                "Gape", "Gore", "Violence", "Horror", "Comedy", "Sadistic", "Masochistic",
-                "School Life", "Academy", "Classroom", "Teacher", "Student", "Exam", "Test"
+            genres: [],
+            themes: [],
+            tags: [
+                "ahegao",
+                "ai generated",
+                "anal",
+                "anal intercourse",
+                "anthology",
+                "bald",
+                "bbm",
+                "bbw",
+                "beauty mark",
+                "big areolae",
+                "big ass",
+                "big breasts",
+                "big penis",
+                "bikini",
+                "blackmail",
+                "blindfold",
+                "blowjob",
+                "bodystocking",
+                "bondage",
+                "bukkake",
+                "bunny girl",
+                "catgirl",
+                "cheating",
+                "collar",
+                "condom",
+                "crossdressing",
+                "cunnilingus",
+                "dark skin",
+                "defloration",
+                "demon girl",
+                "dilf",
+                "double penetration",
+                "drugs",
+                "elf",
+                "exhibitionism",
+                "fairy",
+                "females only",
+                "femdom",
+                "filming",
+                "fingering",
+                "footjob",
+                "full censorship",
+                "full color",
+                "futanari",
+                "gag",
+                "garter belt",
+                "gender bender",
+                "glasses",
+                "glory hole",
+                "gloves",
+                "gothic lolita",
+                "group",
+                "gyaru",
+                "hairy",
+                "handjob",
+                "harem",
+                "horns",
+                "huge breasts",
+                "impregnation",
+                "incest",
+                "kemonomimi",
+                "kimono",
+                "kissing",
+                "lactation",
+                "lingerie",
+                "maid",
+                "males only",
+                "masturbation",
+                "mermaid",
+                "milf",
+                "mind break",
+                "mind control",
+                "mosaic censorship",
+                "mother",
+                "multi-work series",
+                "muscle",
+                "nakadashi",
+                "netorare",
+                "no penetration",
+                "pantyhose",
+                "paizuri",
+                "piercing",
+                "ponytail",
+                "pregnant",
+                "prostitution",
+                "rough translation",
+                "saliva",
+                "schoolboy uniform",
+                "schoolgirl uniform",
+                "sex toys",
+                "sister",
+                "sleeping",
+                "slime girl",
+                "small breasts",
+                "sole female",
+                "sole male",
+                "squirting",
+                "stockings",
+                "stomach deformation",
+                "story arc",
+                "sweating",
+                "swimsuit",
+                "tail",
+                "tankoubon",
+                "tanlines",
+                "teacher",
+                "tentacles",
+                "tights",
+                "tomgirl",
+                "transparent clothing",
+                "twintails",
+                "uncensored",
+                "unusual pupils",
+                "urination",
+                "very long hair",
+                "virginity",
+                "whip",
+                "x-ray",
+                "yaoi",
+                "yuri",
+                "ffm threesome",
+                "mmf threesome"
             ],
-            themes: [
-                "Isekai", "Fantasy", "Monster Girl", "Demon", "Elf", "Academy", "Office Workers",
-                "Time Stop", "Time Travel", "Time Loop", "Reincarnation", "Regression",
-                "Alternate World", "Parallel World", "Game World", "VR", "Virtual Reality",
-                "School Life", "Club Activities", "Sports", "Music", "Idol", "Idol Group",
-                "Historical", "Medieval", "Modern", "Sci-Fi", "Cyberpunk", "Dystopia",
-                "Post-Apocalyptic", "Magic", "Summoning", "Battle", "War", "Conquest",
-                "Adventure", "Exploration", "Treasure Hunt", "Treasure", "Gold", "Jewels",
-                "Comedy", "Parody", "Parody", "Parody", "Parody", "Monster", "Insect", "Snake",
-                "Spider", "Centaur", "Lamia", "Harpy", "Mermaid", "Satyr", "Feline", "Canine"
-            ],
-            types: ["All", "Doujinshi", "Manga", "Original", "Image Set"],
-            statuses: ["Any", "Ongoing", "Completed"],
-            sorts: ["Popular", "Latest", "A-Z"],
+            types: ["All", "Doujinshi", "Manga", "Artist CG", "Game CG", "Image Set"],
+            statuses: ["Any", "Completed"],
+            sorts: ["Popular", "Latest"],
             languages: ["English", "Japanese", "Chinese", "Korean", "Translated", "All"],
             popularWindows: ["All-Time", "Today", "Week"],
             isDoujinshiSource: true,
@@ -193,12 +296,33 @@
     function getPages(chapterId) {
         const url = absUrl(chapterId);
         let html = httpGet(url, HEADERS);
+        const pages = [];
+        // Hentai2Read stores the full chapter page list inside `var gData = { ... "images": [...] }`
+        const extractFromGData = (sourceHtml) => {
+            if (!sourceHtml) return [];
+            const m = sourceHtml.match(/"images"\s*:\s*(\[[^\]]+\])/);
+            if (!m) return [];
+            try {
+                const arr = JSON.parse(m[1]);
+                return arr.map((rel, i) => {
+                    const path = String(rel || "").replace(/\\\//g, "/").replace(/^\/+/, "");
+                    if (!path) return null;
+                    const imgUrl = path.startsWith("http") ? path : `https://static.hentaicdn.com/hentai/${path}`;
+                    return { index: i, imageURL: imgUrl, headers: { "Referer": BASE + "/" } };
+                }).filter(Boolean);
+            } catch (e) {
+                return [];
+            }
+        };
+        let extracted = extractFromGData(html);
+        if (extracted.length > 0) return JSON.stringify(extracted);
+        let wvHtml = webViewGet(url);
+        extracted = extractFromGData(wvHtml);
+        if (extracted.length > 0) return JSON.stringify(extracted);
         let imgs = JSON.parse(htmlSelect(html, "img#arf-reader, div.reader-content img, img[src*='hentaicdn.com/hentai/']") || "[]");
         if (imgs.length === 0) {
-            html = webViewGet(url);
-            imgs = JSON.parse(htmlSelect(html, "img#arf-reader, div.reader-content img, img[src*='hentaicdn.com/hentai/']") || "[]");
+            imgs = JSON.parse(htmlSelect(wvHtml, "img#arf-reader, div.reader-content img, img[src*='hentaicdn.com/hentai/']") || "[]");
         }
-        const pages = [];
         let idx = 0;
         for (const img of imgs) {
             const src = pickSrc(img);

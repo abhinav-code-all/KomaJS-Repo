@@ -62,12 +62,13 @@ public struct ReaderView: View {
             } else {
                 GeometryReader { geo in
                     readerBody(containerSize: geo.size)
+                        .frame(width: geo.size.width, height: geo.size.height)
                         .contentShape(Rectangle())
                         .onTapGesture { location in
                             handleTap(at: location, in: geo.size)
                         }
                 }
-                .ignoresSafeArea(edges: readingMode == .webtoon ? .all : [])
+                .ignoresSafeArea()
             }
 
             if warmthEnabled {
@@ -90,6 +91,7 @@ public struct ReaderView: View {
             }
         }
         .statusBarHidden(!showHUD)
+        .persistentSystemOverlays(showHUD ? .automatic : .hidden)
         .task(id: chapter.id) {
             readingMode = manga.preferredReadingMode ?? store.defaultReadingMode
             currentPageIndex = store.savedPageIndex(for: chapter)
@@ -198,10 +200,13 @@ public struct ReaderView: View {
             TabView(selection: $currentPageIndex) {
                 ForEach(pages) { page in
                     ReaderPageImage(manga: manga, chapter: chapter, page: page, zoomEnabled: true, targetWidth: containerSize.width)
+                        .frame(width: containerSize.width, height: containerSize.height)
+                        .ignoresSafeArea()
                         .tag(page.index)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
             .environment(\.layoutDirection, readingMode == .rtl ? .rightToLeft : .leftToRight)
             .onChange(of: currentPageIndex) { _, newValue in
                 store.updateProgress(manga: manga, chapter: chapter, pageIndex: newValue, totalPages: pages.count)
@@ -211,16 +216,20 @@ public struct ReaderView: View {
             let spreadIndices = stride(from: 0, to: pages.count, by: 2).map { $0 }
             TabView(selection: $currentPageIndex) {
                 ForEach(spreadIndices, id: \.self) { startIdx in
-                    HStack(spacing: 2) {
+                    HStack(spacing: 0) {
                         ReaderPageImage(manga: manga, chapter: chapter, page: pages[startIdx], zoomEnabled: true, targetWidth: containerSize.width / 2)
+                            .frame(width: containerSize.width / 2, height: containerSize.height)
                         if startIdx + 1 < pages.count {
                             ReaderPageImage(manga: manga, chapter: chapter, page: pages[startIdx + 1], zoomEnabled: true, targetWidth: containerSize.width / 2)
+                                .frame(width: containerSize.width / 2, height: containerSize.height)
                         }
                     }
+                    .ignoresSafeArea()
                     .tag(startIdx)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
             .environment(\.layoutDirection, .rightToLeft)
             .onChange(of: currentPageIndex) { _, newValue in
                 store.updateProgress(manga: manga, chapter: chapter, pageIndex: newValue, totalPages: pages.count)

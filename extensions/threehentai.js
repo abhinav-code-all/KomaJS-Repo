@@ -1,23 +1,145 @@
-﻿// @id org.threehentai.en
-// @name 3Hentai
-// @version 1.0.1
-// @language en
-// @baseURL https://3hentai.net
-// @iconURL https://3hentai.net/favicon.ico
-// @nsfw true
+
     const BASE = "https://3hentai.net";
     const HEADERS = JSON.stringify({ "Referer": BASE + "/" });
 
     function getFilterSchema() {
         return JSON.stringify({
-            genres: ["Big Breasts", "Milf", "Incest", "Full Color", "Uncensored", "Schoolgirl Uniform", "Stockings", "Nakadashi", "Anal", "Blowjob", "Harem", "Romance", "Yuri", "Yaoi", "Netorare", "Femdom", "Bondage"],
-            themes: ["Isekai", "Fantasy", "Elf", "Demons", "Monster Girl", "Maid", "Cosplay", "Office Workers"],
-            types: ["All", "Doujinshi", "Manga", "Artist CG", "Image Set"],
+            genres: [],
+            themes: [],
+            tags: [
+                "ahegao",
+                "ai generated",
+                "anal",
+                "anal intercourse",
+                "anthology",
+                "bald",
+                "bbm",
+                "bbw",
+                "beauty mark",
+                "big areolae",
+                "big ass",
+                "big breasts",
+                "big penis",
+                "bikini",
+                "blackmail",
+                "blindfold",
+                "blowjob",
+                "bodystocking",
+                "bondage",
+                "bukkake",
+                "bunny girl",
+                "catgirl",
+                "cheating",
+                "collar",
+                "condom",
+                "crossdressing",
+                "cunnilingus",
+                "dark skin",
+                "defloration",
+                "demon girl",
+                "dilf",
+                "double penetration",
+                "drugs",
+                "elf",
+                "exhibitionism",
+                "fairy",
+                "females only",
+                "femdom",
+                "filming",
+                "fingering",
+                "footjob",
+                "full censorship",
+                "full color",
+                "futanari",
+                "gag",
+                "garter belt",
+                "gender bender",
+                "glasses",
+                "glory hole",
+                "gloves",
+                "gothic lolita",
+                "group",
+                "gyaru",
+                "hairy",
+                "handjob",
+                "harem",
+                "horns",
+                "huge breasts",
+                "impregnation",
+                "incest",
+                "kemonomimi",
+                "kimono",
+                "kissing",
+                "lactation",
+                "lingerie",
+                "maid",
+                "males only",
+                "masturbation",
+                "mermaid",
+                "milf",
+                "mind break",
+                "mind control",
+                "mosaic censorship",
+                "mother",
+                "multi-work series",
+                "muscle",
+                "nakadashi",
+                "netorare",
+                "no penetration",
+                "pantyhose",
+                "paizuri",
+                "piercing",
+                "ponytail",
+                "pregnant",
+                "prostitution",
+                "rough translation",
+                "saliva",
+                "schoolboy uniform",
+                "schoolgirl uniform",
+                "sex toys",
+                "sister",
+                "sleeping",
+                "slime girl",
+                "small breasts",
+                "sole female",
+                "sole male",
+                "squirting",
+                "stockings",
+                "stomach deformation",
+                "story arc",
+                "sweating",
+                "swimsuit",
+                "tail",
+                "tankoubon",
+                "tanlines",
+                "teacher",
+                "tentacles",
+                "tights",
+                "tomgirl",
+                "transparent clothing",
+                "twintails",
+                "uncensored",
+                "unusual pupils",
+                "urination",
+                "very long hair",
+                "virginity",
+                "whip",
+                "x-ray",
+                "yaoi",
+                "yuri",
+                "ffm threesome",
+                "mmf threesome"
+            ],
+            types: ["All", "Doujinshi", "Manga", "Artist CG", "Game CG", "Image Set"],
             statuses: ["Any", "Completed"],
             sorts: ["Popular", "Latest"],
             languages: ["English", "Japanese", "Chinese", "Korean", "Translated", "All"],
             popularWindows: ["All-Time", "Today", "Week"],
-            isDoujinshiSource: true
+            isDoujinshiSource: true,
+            supportsExcludeTags: true,
+            supportsTagAutocomplete: true,
+            supportsArtistAutocomplete: true,
+            supportsGroupAutocomplete: true
         });
     }
 
@@ -29,7 +151,7 @@
 
     function pickSrc(img) {
         if (!img || !img.attrs) return null;
-        const c = [img.attrs["data-src"], img.attrs["data-original"], img.attrs.src];
+        const c = [img.attrs["data-src"], img.attrs["data-lazy-src"], img.attrs.src];
         for (const x of c) {
             if (x && !x.startsWith("data:") && x.trim().length > 0) return absUrl(x.trim());
         }
@@ -38,12 +160,13 @@
 
     function parseCards(html) {
         if (!html) return "[]";
-        const links = JSON.parse(htmlSelect(html, "a[href*='/d/']") || "[]");
+        const links = JSON.parse(htmlSelect(html, "a[href*='/d/'], a[href*='gallery/']") || "[]");
         const seen = {};
         const items = [];
         for (const el of links) {
             const rawHref = (el.attrs && el.attrs.href) || "";
-            const m = rawHref.match(/\\/d\\/(\\d+)/);
+            // Match /d/12345 or gallery/12345 patterns
+            const m = rawHref.match(/(?:\/d\/|gallery\/)(\d+)/);
             if (!m) continue;
             const id = `${BASE}/d/${m[1]}`;
             if (seen[id]) continue;
@@ -79,6 +202,12 @@
         }
         if (Array.isArray(f.themes)) {
             for (const t of f.themes) parts.push(`tag:"${t.toLowerCase()}"`);
+        }
+        if (Array.isArray(f.excludedGenres)) {
+            for (const g of f.excludedGenres) parts.push(`-tag:"${g.toLowerCase()}"`);
+        }
+        if (Array.isArray(f.excludedThemes)) {
+            for (const t of f.excludedThemes) parts.push(`-tag:"${t.toLowerCase()}"`);
         }
         if (f.tags && f.tags.trim()) {
             for (const tok of f.tags.split(",")) {
@@ -154,17 +283,18 @@
     function getPages(chapterId) {
         const url = absUrl(chapterId);
         let html = httpGet(url, HEADERS);
-        let thumbs = JSON.parse(htmlSelect(html, "div.doujin-col img, a[href*='/d/'] img, div.thumbs img") || "[]");
+        let thumbs = JSON.parse(htmlSelect(html, "div.doujin-col img, a[href*='/d/'] img, div.thumbs img, img.thumb") || "[]");
         if (thumbs.length === 0) {
             html = webViewGet(url);
-            thumbs = JSON.parse(htmlSelect(html, "div.doujin-col img, a[href*='/d/'] img, div.thumbs img") || "[]");
+            thumbs = JSON.parse(htmlSelect(html, "div.doujin-col img, a[href*='/d/'] img, div.thumbs img, img.thumb") || "[]");
         }
         const pages = [];
         let idx = 0;
         for (const img of thumbs) {
             const raw = pickSrc(img);
             if (!raw) continue;
-            const full = raw.replace(/t\\.(jpg|png|webp)$/i, ".$1");
+            // Convert thumbnail URL to full page URL (t.jpg -> .jpg)
+            const full = raw.replace(/t\.(jpg|png|webp)$/i, ".$1");
             pages.push({ index: idx++, imageURL: full, headers: { "Referer": BASE + "/" } });
         }
         return JSON.stringify(pages);
