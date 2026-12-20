@@ -340,82 +340,13 @@ public struct ExtensionFilterSchema: Codable, Sendable {
     }
 }
 
-public struct FilterSelection: Codable, Hashable, Sendable {
-    public var genres: [String] = []
-    public var excludedGenres: [String] = []
-    public var themes: [String] = []
-    public var excludedThemes: [String] = []
-    public var types: [String] = ["All"]  // Multiple types supported
-    public var status: String = "Any"
-    public var sort: String = "Popular"
-    public var popularWindow: String = "All-Time"
-    public var language: String = "English"
-    public var tags: String = ""
-    public var excludeTags: String = ""
-    public var artist: String = ""
-    public var group: String = ""
-    public var minPages: Int = 0
-    public var minChapters: Int = 0
-
-    public init(
-        genres: [String] = [],
-        excludedGenres: [String] = [],
-        themes: [String] = [],
-        excludedThemes: [String] = [],
-        types: [String] = ["All"],
-        status: String = "Any",
-        sort: String = "Popular",
-        popularWindow: String = "All-Time",
-        language: String = "English",
-        tags: String = "",
-        excludeTags: String = "",
-        artist: String = "",
-        group: String = "",
-        minPages: Int = 0,
-        minChapters: Int = 0
-    ) {
-        self.genres = genres
-        self.excludedGenres = excludedGenres
-        self.themes = themes
-        self.excludedThemes = excludedThemes
-        self.types = types
-        self.status = status
-        self.sort = sort
-        self.popularWindow = popularWindow
-        self.language = language
-        self.tags = tags
-        self.excludeTags = excludeTags
-        self.artist = artist
-        self.group = group
-        self.minPages = minPages
-        self.minChapters = minChapters
-    }
-
-    public var isDefault: Bool {
-        genres.isEmpty
-            && excludedGenres.isEmpty
-            && themes.isEmpty
-            && excludedThemes.isEmpty
-            && (types.isEmpty || types == ["All"])
-            && status == "Any"
-            && sort == "Popular"
-            && popularWindow == "All-Time"
-            && language == "English"
-            && tags.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && excludeTags.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && group.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && minPages <= 0
-            && minChapters <= 0
-    }
-}
-
 // MARK: - Feed State Management
 
-@Observable
-public class FeedState {
-    public private(set) var feedKey: String = ""
-    public private(set) var currentPage: Int = 1
+public final class FeedState: ObservableObject {
+    @Published public private(set) var feedKey: String = ""
+    @Published public private(set) var currentPage: Int = 1
+
+    public init() {}
     
     public func setKey(_ key: String) {
         self.feedKey = key
@@ -432,10 +363,11 @@ public class FeedState {
     }
 }
 
-@Observable
-public class ScrollPositionTracker: ObservableObject {
-    public private(set) var itemId: String?
-    public private(set) var scrollOffset: CGFloat = 0
+public final class ScrollPositionTracker: ObservableObject {
+    @Published public private(set) var itemId: String?
+    @Published public private(set) var scrollOffset: CGFloat = 0
+
+    public init() {}
     
     public func updatePosition(id: String?, offset: CGFloat) {
         // Only update if we have an id or if moving forward
@@ -459,14 +391,15 @@ public class ScrollPositionTracker: ObservableObject {
 
 // MARK: - Feed Cache
 
-@Observable
-public class FeedCache {
-    private(set) var key: String = ""
-    private(set) var results: [Manga] = []
-    private(set) var currentPage: Int = 1
-    private(set) var hasMorePages: Bool = true
+public final class FeedCache: ObservableObject {
+    @Published private(set) var key: String = ""
+    @Published private(set) var results: [Manga] = []
+    @Published private(set) var currentPage: Int = 1
+    @Published private(set) var hasMorePages: Bool = true
     private var lastScrollOffset: CGFloat = 0
     private var lastMangaId: String?
+
+    public init() {}
     
     public static func makeKey(sourceId: String, feedMode: String, searchText: String, filterHash: Int) -> String {
         "\(sourceId)|\(feedMode)|\(searchText)|\(filterHash)"
@@ -625,50 +558,6 @@ public struct FilterSuggestion: Identifiable, Codable, Hashable, Sendable {
         self.kind = kind
         self.count = count
         self.isFuzzyMatch = isFuzzyMatch
-    }
-}
-
-/// Cache for feed state preservation across navigation
-@Observable
-final class FeedCache {
-    private(set) var key: String = ""
-    private(set) var results: [Manga] = []
-    private(set) var currentPage: Int = 1
-    private(set) var hasMorePages: Bool = true
-    private var lastScrollOffset: CGFloat = 0
-    private var lastMangaId: String?
-    
-    static func makeKey(sourceId: String, feedMode: String, searchText: String, filterHash: Int) -> String {
-        "\(sourceId)|\(feedMode)|\(searchText)|\(filterHash)"
-    }
-    
-    func load(key: String, results: [Manga], page: Int, hasMore: Bool) {
-        self.key = key
-        self.results = results
-        self.currentPage = page
-        self.hasMorePages = hasMore
-    }
-    
-    func hasCachedResults(for key: String) -> Bool {
-        return self.key == key && !results.isEmpty
-    }
-    
-    func restoreScrollPosition(lastMangaId: String?, offset: CGFloat) {
-        self.lastMangaId = lastMangaId
-        self.lastScrollOffset = offset
-    }
-    
-    var savedScrollPosition: (mangaId: String?, offset: CGFloat) {
-        (lastMangaId, lastScrollOffset)
-    }
-    
-    func reset() {
-        key = ""
-        results = []
-        currentPage = 1
-        hasMorePages = true
-        lastScrollOffset = 0
-        lastMangaId = nil
     }
 }
 

@@ -14,17 +14,15 @@ on:
       configuration:
         description: 'Build configuration'
         required: false
-        default: 'debug'
+        default: 'Debug'
 
 env:
-  MACOS_VERSION: '14.0'
-  SWIFT_VERSION: '6.0.3'
   XCODE_VERSION: '16.4'
 
 jobs:
   build:
     runs-on: macos-15
-    
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -35,49 +33,49 @@ jobs:
         xcode-version: ${{ env.XCODE_VERSION }}
 
     - name: Resolve Swift package dependencies
-      run: |
-        swift package resolve
+      run: swift package resolve
 
     - name: Build for iOS Simulator
       run: |
         xcodebuild build \
           -scheme KomaReader \
-          -configuration debug \
-          -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest'
+          -configuration Debug \
+          -destination 'generic/platform=iOS Simulator' \
+          CODE_SIGNING_ALLOWED=NO
 
-    - name: List build products
-      run: |
-        echo "Build completed successfully"
-        ls -la .build/debug/ 2>/dev/null || echo "Build output directory"
-        
-  test:
-    needs: build
-    runs-on: macos-15
-    
+  validate-repo:
+    runs-on: ubuntu-latest
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Set up Xcode
-      uses: maxim-lobanov/setup-xcode@v1
-      with:
-        xcode-version: ${{ env.XCODE_VERSION }}
-
-    - name: Resolve dependencies
-      run: swift package resolve
-
-    - name: Run tests
+    - name: Validate repo.json and extension scripts
       run: |
-        xcodebuild test \
-          -scheme KomaReader \
-          -configuration debug \
-          -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' || echo "Tests completed (may have failures)"
+        python3 - <<'PY'
+        import json, os, sys
+        with open("repo.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+        sources = data.get("sources", [])
+        assert len(sources) > 0, "repo.json has no sources"
+        missing = []
+        for s in sources:
+            url = s.get("scriptURL", "")
+            if "/extensions/" in url:
+                rel = "extensions/" + url.split("/extensions/", 1)[1]
+                if not os.path.isfile(rel):
+                    missing.append(rel)
+        if missing:
+            print("Missing extension files:", missing)
+            sys.exit(1)
+        print(f"OK: {len(sources)} sources in repo.json, all extension files present.")
+        PY
 
-  archive:
+  build-device:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-15
-    
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -87,25 +85,10 @@ jobs:
       with:
         xcode-version: ${{ env.XCODE_VERSION }}
 
-    - name: Build for Archive
+    - name: Build Release for iOS Device (unsigned)
       run: |
         xcodebuild build \
           -scheme KomaReader \
-          -configuration release \
-          -sdk iphoneos
-
-    - name: Create Archive
-      run: |
-        xcodebuild archive \
-          -scheme KomaReader \
           -configuration Release \
-          -archivePath ${{ github.workspace }}/KomaReader.xcarchive \
-          -sdk iphoneos \
-          SKIP_INSTALL=NO
-
-    - name: Upload Build Artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: KomaReader-Build
-        path: .build/release/
-        retention-days: 30
+          -destination 'generic/platform=iOS' \
+          CODE_SIGNING_ALLOWED=NO

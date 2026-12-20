@@ -564,7 +564,7 @@ public enum BuiltInExtensions {
         // Try multiple title selectors, prioritizing actual title elements over rating badges
         let titles = JSON.parse(htmlSelect(html, "div.title h1, h1, h1.title, h2, span.title, div.series-title h1, h1.manga-title") || "[]");
         // Filter out numeric-only titles and rating badges
-        const ratingPattern = /^[0-9]+\.?[0-9]*$/;
+        const ratingPattern = /^[0-9]+\\.?[0-9]*$/;
         for (let i = 0; i < titles.length; i++) {
             const t = titles[i].text ? titles[i].text.trim() : "";
             if (t && t.length > 1 && !ratingPattern.test(t) && !t.toLowerCase().includes("rating") && !t.toLowerCase().includes("review") && !t.toLowerCase().includes("chapter")) {
@@ -921,11 +921,11 @@ public enum BuiltInExtensions {
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
         if (Array.isArray(f.genres) && f.genres.length > 0) {
-            const slug = f.genres[0].toLowerCase().replace(/\s+/g, "-");
+            const slug = f.genres[0].toLowerCase().replace(/\\s+/g, "-");
             return fetchAndParse(`${BASE}/genres/${slug}?page=${page}`);
         }
         if (Array.isArray(f.themes) && f.themes.length > 0) {
-            const themeSlug = f.themes[0].toLowerCase().replace(/\s+/g, "-");
+            const themeSlug = f.themes[0].toLowerCase().replace(/\\s+/g, "-");
             return fetchAndParse(`${BASE}/themes/${themeSlug}?page=${page}`);
         }
         return f.sort === "Latest" ? getLatest(page) : getPopular(page);
@@ -1245,18 +1245,18 @@ public enum BuiltInExtensions {
         }
         let url = `${BASE}/manga-list/type=${type}&state=${state}&page=${page}`;
         if (Array.isArray(f.genres) && f.genres.length > 0) {
-            const slug = f.genres[0].toLowerCase().replace(/\s+/g, "-");
+            const slug = f.genres[0].toLowerCase().replace(/\\s+/g, "-");
             return fetchList(`${BASE}/genre/${slug}?page=${page}&type=${type}&state=${state}`);
         }
         if (Array.isArray(f.themes) && f.themes.length > 0) {
-            const themeSlug = f.themes[0].toLowerCase().replace(/\s+/g, "-");
+            const themeSlug = f.themes[0].toLowerCase().replace(/\\s+/g, "-");
             return fetchList(`${BASE}/genre/${themeSlug}?page=${page}&type=${type}&state=${state}`);
         }
         return f.sort === "Latest" ? getLatest(page) : getPopular(page);
     }
 
     function search(query, page) {
-        const slug = encodeURIComponent(query.trim().replace(/\s+/g, "_"));
+        const slug = encodeURIComponent(query.trim().replace(/\\s+/g, "_"));
         return fetchList(`${BASE}/search/story/${slug}?page=${page}`);
     }
 
@@ -1452,13 +1452,13 @@ public enum BuiltInExtensions {
         const sort = sortMap[f.sort] || "views_7d:desc";
         // Build genre filter if present
         if (Array.isArray(f.genres) && f.genres.length > 0) {
-            const genreSlugs = f.genres.map(g => g.toLowerCase().replace(/\s+/g, "-")).join(",");
+            const genreSlugs = f.genres.map(g => g.toLowerCase().replace(/\\s+/g, "-")).join(",");
             const url = BASE + "/api/manga/filter?genres=" + genreSlugs + "&sort=" + sort + "&page=" + page;
             const apiHtml = httpGet(url, JSON.stringify({ "Referer": BASE + "/" }));
             if (apiHtml && apiHtml.length > 400) return parseCards(apiHtml);
         }
         if (Array.isArray(f.themes) && f.themes.length > 0) {
-            const themeSlugs = f.themes.map(t => t.toLowerCase().replace(/\s+/g, "-")).join(",");
+            const themeSlugs = f.themes.map(t => t.toLowerCase().replace(/\\s+/g, "-")).join(",");
             const url = BASE + "/api/manga/filter?tags=" + themeSlugs + "&sort=" + sort + "&page=" + page;
             const apiHtml = httpGet(url, JSON.stringify({ "Referer": BASE + "/" }));
             if (apiHtml && apiHtml.length > 400) return parseCards(apiHtml);
@@ -1490,7 +1490,7 @@ public enum BuiltInExtensions {
             if (!href || seen[href] || href.includes("?cm_id=") || href.includes("avatar") || href.includes("logo")) continue;
             seen[href] = true;
             const title = (el.text || "").trim() || "Chapter";
-            const m = title.match(/(\d+(?:\.\d+)?)/);
+            const m = title.match(/(\\d+(?:\\.\\d+)?)/);
             chapters.push({
                 id: href,
                 title: title,
@@ -1598,7 +1598,7 @@ public enum BuiltInExtensions {
         // MangaKatana doesn't have a direct filter API, fallback to popular/latest
         if (Array.isArray(f.genres) && f.genres.length > 0) {
             // Try to filter by genre on the listing pages
-            const firstGenre = f.genres[0].toLowerCase().replace(/\s+/g, "-");
+            const firstGenre = f.genres[0].toLowerCase().replace(/\\s+/g, "-");
             return fetchKatana(`${BASE}/manga/page/${page}?filter=1&include_mode=and&status=0&chapters=1&order=numc`);
         }
         if (Array.isArray(f.themes) && f.themes.length > 0) {
@@ -1768,7 +1768,7 @@ public enum BuiltInExtensions {
             const links = safeJSON(htmlSelect(c.html, "a[href*='.html']"), []);
             if (links.length === 0) continue;
             const href = (links[0].attrs && links[0].attrs.href) || "";
-            const m = href.match(/-(\d+)\.html/);
+            const m = href.match(/-(\\d+)\\.html/);
             const gid = m ? m[1] : href;
             if (seen[gid]) continue;
             seen[gid] = true;
@@ -1814,7 +1814,7 @@ public enum BuiltInExtensions {
             coverURL: null,
             author: artist,
             status: "completed",
-            summary: info.type ? `Type: \${info.type} • \${(info.files || []).length} pages` : "",
+            summary: info.type ? `Type: ${info.type} • ${(info.files || []).length} pages` : "",
             genres: tags
         });
     }
@@ -2502,7 +2502,7 @@ public enum BuiltInExtensions {
         for (const el of links) {
             const rawHref = (el.attrs && el.attrs.href) || "";
             // Match /d/12345 or gallery/12345 patterns
-            const m = rawHref.match(/(?:\/d\/|gallery\/)(\\d+)/);
+            const m = rawHref.match(/(?:\\/d\\/|gallery\\/)(\\d+)/);
             if (!m) continue;
             const id = `${BASE}/d/${m[1]}`;
             if (seen[id]) continue;
@@ -2630,7 +2630,7 @@ public enum BuiltInExtensions {
             const raw = pickSrc(img);
             if (!raw) continue;
             // Convert thumbnail URL to full page URL (t.jpg -> .jpg)
-            const full = raw.replace(/t\.(jpg|png|webp)$/i, ".$1");
+            const full = raw.replace(/t\\.(jpg|png|webp)$/i, ".$1");
             pages.push({ index: idx++, imageURL: full, headers: { "Referer": BASE + "/" } });
         }
         return JSON.stringify(pages);
@@ -2805,7 +2805,7 @@ public enum BuiltInExtensions {
             const raw = pickRealSrc(img);
             if (!raw) continue;
             // Convert thumbnail URL to full page URL when possible
-            const full = raw.replace(/t\.(jpg|png|webp)$/i, ".$1");
+            const full = raw.replace(/t\\.(jpg|png|webp)$/i, ".$1");
             pages.push({ index: idx++, imageURL: full, headers: { "Referer": BASE + "/" } });
         }
         return JSON.stringify(pages);

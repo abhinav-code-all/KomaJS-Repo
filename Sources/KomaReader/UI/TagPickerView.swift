@@ -65,7 +65,7 @@ struct TagPickerView: View {
                 }
                 .listStyle(.insetGrouped)
                 .searchable(text: $query, prompt: "Search tags...")
-                .onChange(of: query) { _ in
+                .onChange(of: query) { _, _ in
                     // Clear selection when search changes
                 }
             }
@@ -96,10 +96,10 @@ struct TagRow: View {
     
     @State private var isHovered = false
     
+    private var isIncluded: Bool { includedTags.contains(tag) }
+    private var isExcluded: Bool { excludedTags.contains(tag) }
+
     var body: some View {
-        let isIncluded = includedTags.contains(tag)
-        let isExcluded = excludedTags.contains(tag)
-        
         HStack {
             Text(tag)
                 .foregroundStyle(isIncluded ? .blue : (isExcluded ? .red : .primary))

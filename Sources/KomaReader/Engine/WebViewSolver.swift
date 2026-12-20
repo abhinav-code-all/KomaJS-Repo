@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import SwiftUI
 import UIKit
+import Observation
 
 /// Off-screen window-attached & interactive WKWebView helper that renders JS-heavy sites,
 /// solves Cloudflare JS challenges, and syncs cookies with `HTTPCookieStorage.shared`.

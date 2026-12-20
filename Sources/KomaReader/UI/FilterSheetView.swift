@@ -115,7 +115,7 @@ struct EnhancedFilterSheetView: View {
                 // Sort & Status
                 Section("Sort Order") {
                     Picker("Sort", selection: $selection.sort) {
-                        ForEach(schema.sorts, id: \.self) { sort in
+                        ForEach(schema.sorts ?? ["Popular", "Latest", "Top Rated", "A-Z"], id: \.self) { sort in
                             Text(sort).tag(sort)
                         }
                     }
@@ -143,10 +143,11 @@ struct EnhancedFilterSheetView: View {
                 
                 // Type
                 Section("Type") {
-                    if schema.types.count > 1 {
+                    let availableTypes = schema.types ?? ExtensionFilterSchema.defaultTypes
+                    if availableTypes.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(schema.types, id: \.self) { typeName in
+                                ForEach(availableTypes, id: \.self) { typeName in
                                     TypeSelectionButton(
                                         text: typeName,
                                         isSelected: selection.types.contains(typeName),
@@ -330,7 +331,7 @@ struct TypeSelectionButton: View {
 
 // MARK: - View Model
 
-@Observable
+@MainActor
 class FilterSheetViewModel: ObservableObject {
     let sourceId: String
     let schema: ExtensionFilterSchema
