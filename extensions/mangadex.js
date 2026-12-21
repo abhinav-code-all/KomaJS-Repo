@@ -113,10 +113,10 @@
             "includes%5B%5D=cover_art",
             "availableTranslatedLanguage%5B%5D=en",
             "contentRating%5B%5D=safe",
-            "contentRating%5B%5D=suggestive",
-            "contentRating%5B%5D=erotica"
+            "contentRating%5B%5D=suggestive"
         ];
         if (typeof komaNSFWEnabled === "function" && komaNSFWEnabled()) {
+            parts.push("contentRating%5B%5D=erotica");
             parts.push("contentRating%5B%5D=pornographic");
         }
         if (queryText && queryText.trim().length > 0) {

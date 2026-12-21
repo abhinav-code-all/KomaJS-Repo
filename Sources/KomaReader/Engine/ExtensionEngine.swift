@@ -858,7 +858,7 @@ public actor ExtensionEngine {
             }
             if let netErr {
                 state?.lastError = netErr
-            } else if statusCode >= 400 && body.isEmpty {
+            } else if statusCode >= 400 {
                 state?.lastError = "HTTP \(statusCode) from \(url.host ?? "server")"
             }
             return body
@@ -888,7 +888,7 @@ public actor ExtensionEngine {
             let (respBody, statusCode, _, _, netErr) = Self.performSyncRequest(request, using: session)
             if let netErr {
                 state?.lastError = netErr
-            } else if statusCode >= 400 && respBody.isEmpty {
+            } else if statusCode >= 400 {
                 state?.lastError = "HTTP \(statusCode) POST error"
             }
             return respBody
@@ -958,8 +958,13 @@ public actor ExtensionEngine {
             if (s.length > 0) {
                 var parts = s.split("&");
                 for (var i = 0; i < parts.length; i++) {
-                    var kv = parts[i].split("=");
-                    this._pairs.push([decodeURIComponent(kv[0] || ""), decodeURIComponent(kv[1] || "")]);
+                    var eq = parts[i].indexOf("=");
+                    var rawK = eq >= 0 ? parts[i].slice(0, eq) : parts[i];
+                    var rawV = eq >= 0 ? parts[i].slice(eq + 1) : "";
+                    this._pairs.push([
+                        decodeURIComponent(rawK.replace(/\\+/g, " ")),
+                        decodeURIComponent(rawV.replace(/\\+/g, " "))
+                    ]);
                 }
             }
         } else if (init && typeof init === "object") {

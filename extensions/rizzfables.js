@@ -76,9 +76,14 @@ function getFiltered(filtersJSON, page) {
     const orderMap = { "Popular": "popular", "Latest": "update", "Top Rated": "rating", "A-Z": "title" };
     let url = `${BASE}/series?order=${orderMap[f.sort] || "popular"}&page=${page}`;
     if (f.status && f.status !== "Any") url += `&status=${encodeURIComponent(f.status.toLowerCase())}`;
-    if (f.type && f.type !== "All") url += `&type=${encodeURIComponent(f.type.toLowerCase())}`;
+    const selType = Array.isArray(f.types)
+        ? f.types.find(t => t && t !== "All" && !t.startsWith("Exclude:"))
+        : (f.type && f.type !== "All" ? f.type : null);
+    if (selType) url += `&type=${encodeURIComponent(selType.toLowerCase())}`;
     if (Array.isArray(f.genres) && f.genres.length > 0) {
-        url += `&genre%5B%5D=${encodeURIComponent(f.genres[0].toLowerCase())}`;
+        for (const g of f.genres) {
+            url += `&genre%5B%5D=${encodeURIComponent(g.toLowerCase())}`;
+        }
     }
     return fetchCards(url);
 }

@@ -310,10 +310,10 @@ public enum BuiltInExtensions {
                 "includes%5B%5D=cover_art",
                 "availableTranslatedLanguage%5B%5D=en",
                 "contentRating%5B%5D=safe",
-                "contentRating%5B%5D=suggestive",
-                "contentRating%5B%5D=erotica"
+                "contentRating%5B%5D=suggestive"
             ];
             if (typeof komaNSFWEnabled === "function" && komaNSFWEnabled()) {
+                parts.push("contentRating%5B%5D=erotica");
                 parts.push("contentRating%5B%5D=pornographic");
             }
             if (queryText && queryText.trim().length > 0) {
@@ -1890,7 +1890,7 @@ public enum BuiltInExtensions {
     private static let hitomiScript = #"""
     // @id org.hitomi.en
     // @name Hitomi
-    // @version 1.1.0
+    // @version 1.1.2
     // @language en
     // @baseURL https://hitomi.la
     // @iconURL https://hitomi.la/favicon.ico

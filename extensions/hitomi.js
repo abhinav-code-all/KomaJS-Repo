@@ -1,6 +1,6 @@
 // @id org.hitomi.en
 // @name Hitomi
-// @version 1.1.0
+// @version 1.1.2
 // @language en
 // @baseURL https://hitomi.la
 // @iconURL https://hitomi.la/favicon.ico

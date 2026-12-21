@@ -62,21 +62,21 @@ function fetchCards(url) {
     return parsed;
 }
 
-function getPopular(page) { return fetchCards(`${BASE}/en/originals?sortOrder=MANA`); }
-function getLatest(page) { return fetchCards(`${BASE}/en/originals?sortOrder=UPDATE`); }
+function getPopular(page) { return fetchCards(`${BASE}/en/originals?sortOrder=MANA&page=${page || 1}`); }
+function getLatest(page) { return fetchCards(`${BASE}/en/originals?sortOrder=UPDATE&page=${page || 1}`); }
 
 function getFiltered(filtersJSON, page) {
     const f = JSON.parse(filtersJSON || "{}");
     const sortMap = { "Popular": "MANA", "Latest": "UPDATE", "Top Rated": "LIKEIT" };
     if (Array.isArray(f.genres) && f.genres.length > 0) {
         const slug = f.genres[0].toLowerCase().replace(/\s+/g, "-");
-        return fetchCards(`${BASE}/en/genres/${slug}?sortOrder=${sortMap[f.sort] || "MANA"}`);
+        return fetchCards(`${BASE}/en/genres/${slug}?sortOrder=${sortMap[f.sort] || "MANA"}&page=${page || 1}`);
     }
-    return fetchCards(`${BASE}/en/originals?sortOrder=${sortMap[f.sort] || "MANA"}`);
+    return fetchCards(`${BASE}/en/originals?sortOrder=${sortMap[f.sort] || "MANA"}&page=${page || 1}`);
 }
 
 function search(query, page) {
-    return fetchCards(`${BASE}/en/search?keyword=${encodeURIComponent(query)}`);
+    return fetchCards(`${BASE}/en/search?keyword=${encodeURIComponent(query)}&page=${page || 1}`);
 }
 
 function getMangaDetails(id) {

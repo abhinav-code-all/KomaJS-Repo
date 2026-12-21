@@ -2,8 +2,8 @@
 // @name ReadManga
 // @version 1.0.0
 // @language en
-// @baseURL https://readmanganato.com
-// @iconURL https://readmanganato.com/favicon.ico
+// @baseURL https://www.natomanga.com
+// @iconURL https://www.natomanga.com/favicon.ico
 // @nsfw false
 
 const BASE = "https://www.natomanga.com";
