@@ -84,7 +84,8 @@
             id: m.id,
             title: pickTitle(m.attributes),
             coverURL: pickCover(m),
-            status: m.attributes.status || null
+            status: m.attributes.status || null,
+            genres: (m.attributes.tags || []).map(t => t.attributes && t.attributes.name && t.attributes.name.en).filter(Boolean)
         }));
         return JSON.stringify(results);
     }

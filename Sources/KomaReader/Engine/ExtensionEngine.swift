@@ -125,7 +125,7 @@ public actor ExtensionEngine {
             return try await SuwayomiClient.shared.fetchSourceManga(rawSourceId: rawId, type: "POPULAR", page: page)
         }
         let raw = try await callJSONFunction(sourceId: sourceId, name: "getPopular", args: [page])
-        return try decodeMangaList(raw, sourceId: sourceId)
+        return try await decodeMangaList(raw, sourceId: sourceId)
     }
 
     public func getLatest(sourceId: String, page: Int = 1) async throws -> [Manga] {
@@ -133,7 +133,7 @@ public actor ExtensionEngine {
             return try await SuwayomiClient.shared.fetchSourceManga(rawSourceId: rawId, type: "LATEST", page: page)
         }
         let raw = try await callJSONFunction(sourceId: sourceId, name: "getLatest", args: [page])
-        return try decodeMangaList(raw, sourceId: sourceId)
+        return try await decodeMangaList(raw, sourceId: sourceId)
     }
 
     public func getFiltered(sourceId: String, filters: FilterSelection, page: Int = 1) async throws -> [Manga] {
@@ -149,7 +149,7 @@ public actor ExtensionEngine {
            let fn = state.context.objectForKeyedSubscript("getFiltered"),
            !fn.isUndefined {
             let raw = try await callJSONFunction(sourceId: sourceId, name: "getFiltered", args: [filterJSON, page])
-            return try decodeMangaList(raw, sourceId: sourceId)
+            return try await decodeMangaList(raw, sourceId: sourceId)
         }
         if filters.sort == "Latest" {
             return try await getLatest(sourceId: sourceId, page: page)
@@ -166,7 +166,7 @@ public actor ExtensionEngine {
             args.append(json)
         }
         let raw = try await callJSONFunction(sourceId: sourceId, name: "search", args: args)
-        return try decodeMangaList(raw, sourceId: sourceId)
+        return try await decodeMangaList(raw, sourceId: sourceId)
     }
 
     /// Get suggestions for filter options, using cache and falling back to site API
@@ -186,8 +186,12 @@ public actor ExtensionEngine {
                 do {
                     let raw = try await callJSONFunction(sourceId: sourceId, name: "suggestFilterOptions", args: [kind, query])
                     if let suggestions = try? JSONDecoder().decode([FilterSuggestion].self, from: Data(raw.utf8)) {
-                        // Cache the result
+                        // Cache the result (capped to prevent unbounded growth)
                         suggestionCache[cacheKey] = (suggestions, Date())
+                        if suggestionCache.count > 300,
+                           let oldest = suggestionCache.min(by: { $0.value.timestamp < $1.value.timestamp })?.key {
+                            suggestionCache.removeValue(forKey: oldest)
+                        }
                         return suggestions
                     }
                 } catch {
@@ -240,6 +244,7 @@ public actor ExtensionEngine {
         let lowerQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !lowerQuery.isEmpty else { return [] }
         
+        let queryChars = Array(lowerQuery)
         var matches: [(String, Int)] = []
         for candidate in candidates {
             let lowerCandidate = candidate.lowercased()
@@ -250,15 +255,13 @@ public actor ExtensionEngine {
                 // Fuzzy match: check if query is subsequence of candidate
                 var j = 0
                 var fuzzyMatches = 0
-                for c in lowerCandidate {
-                    if j < lowerQuery.count && c == Array(lowerQuery)[j] {
-                        j += 1
-                        fuzzyMatches += 1
-                    }
+                for c in lowerCandidate where j < queryChars.count && c == queryChars[j] {
+                    j += 1
+                    fuzzyMatches += 1
                 }
                 // Accept fuzzy matches with > 70% match rate
-                if fuzzyMatches > lowerQuery.count * 3 / 4 {
-                    matches.append((candidate, lowerQuery.count - fuzzyMatches))
+                if fuzzyMatches > queryChars.count * 3 / 4 {
+                    matches.append((candidate, queryChars.count - fuzzyMatches))
                 }
             }
         }
@@ -366,6 +369,18 @@ public actor ExtensionEngine {
             let uploadedAt: String?
         }
         let items = try JSONDecoder().decode([JSChapter].self, from: Data(raw.utf8))
+        let groupSet = Set(items.compactMap { ch -> String? in
+            guard let s = ch.scanlator,
+                  let range = s.range(of: #"(?i)^group:\s*(.+)$"#, options: .regularExpression)
+            else { return nil }
+            let name = s[range]
+                .replacingOccurrences(of: #"(?i)^group:\s*"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
+        })
+        if !groupSet.isEmpty {
+            await LibraryStore.shared.recordLearnedFilters(sourceId: sourceId, groups: Array(groupSet))
+        }
         return items.map {
             Chapter(
                 id: $0.id,
@@ -727,15 +742,33 @@ public actor ExtensionEngine {
         }
     }
 
-    private func decodeMangaList(_ raw: String, sourceId: String) throws -> [Manga] {
+    private func decodeMangaList(_ raw: String, sourceId: String) async throws -> [Manga] {
         struct JSMangaSummary: Decodable {
             let id: String
             let title: String
             let coverURL: String?
             let author: String?
             let status: String?
+            let genres: [String]?
+            let tags: [String]?
         }
         let items = try JSONDecoder().decode([JSMangaSummary].self, from: Data(raw.utf8))
+        let stripCount: (String) -> String = { rawTag in
+            rawTag.replacingOccurrences(
+                of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#,
+                with: "",
+                options: .regularExpression
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let harvestedTags = items.compactMap(\.tags).flatMap { $0 }.map(stripCount).filter { !$0.isEmpty }
+        let harvestedGenres = items.compactMap(\.genres).flatMap { $0 }.map(stripCount).filter { !$0.isEmpty }
+        if !harvestedTags.isEmpty || !harvestedGenres.isEmpty {
+            await LibraryStore.shared.recordLearnedFilters(
+                sourceId: sourceId,
+                tags: harvestedTags,
+                genres: harvestedGenres
+            )
+        }
         return items.map {
             Manga(
                 id: $0.id,

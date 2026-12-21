@@ -22,7 +22,7 @@ public enum BuiltInExtensions {
     public static let mangaDex = ExtensionSource(
         id: "org.mangadex.en",
         name: "MangaDex (Built-in)",
-        version: "1.4.0",
+        version: "1.4.1",
         language: "en",
         baseURL: "https://api.mangadex.org",
         script: mangaDexScript,
@@ -281,7 +281,8 @@ public enum BuiltInExtensions {
             id: m.id,
             title: pickTitle(m.attributes),
             coverURL: pickCover(m),
-            status: m.attributes.status || null
+            status: m.attributes.status || null,
+            genres: (m.attributes.tags || []).map(t => t.attributes && t.attributes.name && t.attributes.name.en).filter(Boolean)
         }));
         return JSON.stringify(results);
     }

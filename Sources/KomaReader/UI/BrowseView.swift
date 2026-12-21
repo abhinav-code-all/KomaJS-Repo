@@ -520,6 +520,7 @@ public struct SourceFeedView: View {
     @StateObject private var feedState = FeedState()
     @StateObject private var scrollPositionTracker = ScrollPositionTracker()
     @StateObject private var feedCache = FeedCache()
+    @State private var scrollID: String?
 
     @State private var filterSchema = ExtensionFilterSchema()
     @State private var filterSelection = FilterSelection()
@@ -674,12 +675,14 @@ public struct SourceFeedView: View {
                         }
                     }
                     .padding()
+                    .scrollTargetLayout()
 
                     if isLoadingMore {
                         ProgressView("Loading more...")
                             .padding(.bottom, 20)
                     }
                 }
+                .scrollPosition(id: $scrollID)
             }
         }
         .navigationTitle(sourceName)
@@ -729,8 +732,13 @@ public struct SourceFeedView: View {
                     hasMorePages = feedCache.hasMorePages
                 }
                 feedState.load(key: key, page: currentPage)
-                let (mangaId, offset) = feedCache.savedScrollPosition
-                scrollPositionTracker.updatePosition(id: mangaId, offset: offset)
+                let (mangaId, _) = feedCache.savedScrollPosition
+                if let mangaId {
+                    scrollID = nil
+                    DispatchQueue.main.async {
+                        scrollID = mangaId
+                    }
+                }
                 return
             }
             let baseSchema = await ExtensionEngine.shared.getFilterSchema(sourceId: sourceId)
@@ -750,6 +758,9 @@ public struct SourceFeedView: View {
             if !feedCache.hasCachedResults(for: key) && errorMessage != nil {
                 errorMessage = nil
             }
+        }
+        .onDisappear {
+            feedCache.restoreScrollPosition(lastMangaId: scrollID, offset: 0)
         }
         .onChange(of: feedMode) { _, newMode in
             // Opening Filtered with no active filters opens the Advanced Search sheet directly
