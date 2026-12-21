@@ -437,12 +437,18 @@ public final class LibraryStore {
     }
 
     public var allAvailableRepoSources: [RepoSourceEntry] {
-        var seen = Set<String>()
+        var positions: [String: Int] = [:]
         var result: [RepoSourceEntry] = []
         for repo in savedRepos {
-            for entry in repo.sources where !seen.contains(entry.id) {
-                seen.insert(entry.id)
-                result.append(entry)
+            for entry in repo.sources {
+                if let index = positions[entry.id] {
+                    if ExtensionVersion.isNewer(entry.version, than: result[index].version) {
+                        result[index] = entry
+                    }
+                } else {
+                    positions[entry.id] = result.count
+                    result.append(entry)
+                }
             }
         }
         return result

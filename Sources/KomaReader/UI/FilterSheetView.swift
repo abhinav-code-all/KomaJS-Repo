@@ -25,6 +25,10 @@ struct EnhancedFilterSheetView: View {
         self._viewModel = StateObject(wrappedValue: FilterSheetViewModel(sourceId: sourceId, schema: schema, selection: selection))
     }
 
+    private var currentSchema: ExtensionFilterSchema {
+        store.mergedSchema(schema, sourceId: sourceId)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -56,7 +60,7 @@ struct EnhancedFilterSheetView: View {
                     title: "Genres",
                     kind: "genre",
                     sourceId: sourceId,
-                    allTags: schema.genres ?? ExtensionFilterSchema.defaultGenres,
+                    allTags: currentSchema.genres ?? ExtensionFilterSchema.defaultGenres,
                     includedTags: $selection.genres,
                     excludedTags: $selection.excludedGenres
                 )
@@ -66,15 +70,15 @@ struct EnhancedFilterSheetView: View {
                     title: "Themes",
                     kind: "theme",
                     sourceId: sourceId,
-                    allTags: schema.themes ?? ExtensionFilterSchema.defaultThemes,
+                    allTags: currentSchema.themes ?? ExtensionFilterSchema.defaultThemes,
                     includedTags: $selection.themes,
                     excludedTags: $selection.excludedThemes
                 )
             }
             .sheet(isPresented: $showingTagPicker) {
-                let mergedTags: [String] = schema.isDoujinshiSource
-                    ? Array(Set((schema.tags ?? []) + (schema.genres ?? []))).sorted()
-                    : Array(Set((schema.tags ?? []) + (schema.genres ?? ExtensionFilterSchema.defaultGenres) + (schema.themes ?? []))).sorted()
+                let mergedTags: [String] = currentSchema.isDoujinshiSource
+                    ? Array(Set((currentSchema.tags ?? []) + (currentSchema.genres ?? []))).sorted()
+                    : Array(Set((currentSchema.tags ?? []) + (currentSchema.genres ?? ExtensionFilterSchema.defaultGenres) + (currentSchema.themes ?? []))).sorted()
                 TagPickerView(
                     title: "Tags",
                     kind: "tag",
@@ -89,7 +93,7 @@ struct EnhancedFilterSheetView: View {
                     title: "Artists",
                     kind: "artist",
                     sourceId: sourceId,
-                    allTags: schema.artists ?? [],
+                    allTags: currentSchema.artists ?? [],
                     includedTags: $viewModel.includedArtists,
                     excludedTags: .constant([])
                 )
@@ -99,7 +103,7 @@ struct EnhancedFilterSheetView: View {
                     title: "Groups / Circles",
                     kind: "group",
                     sourceId: sourceId,
-                    allTags: schema.groups ?? [],
+                    allTags: currentSchema.groups ?? [],
                     includedTags: $viewModel.includedGroups,
                     excludedTags: .constant([])
                 )
@@ -172,8 +176,8 @@ struct EnhancedFilterSheetView: View {
     }
 
     private var categoriesSection: some View {
-        Section(schema.isDoujinshiSource ? "Tags, Artist & Group" : "Categories & Metadata") {
-            if !schema.isDoujinshiSource {
+        Section(currentSchema.isDoujinshiSource ? "Tags, Artist & Group" : "Categories & Metadata") {
+            if !currentSchema.isDoujinshiSource {
                 Button {
                     showingGenrePicker = true
                 } label: {
@@ -241,7 +245,7 @@ struct EnhancedFilterSheetView: View {
 
     private var typeSection: some View {
         Section("Type") {
-            let availableTypes = schema.types ?? ExtensionFilterSchema.defaultTypes
+            let availableTypes = currentSchema.types ?? ExtensionFilterSchema.defaultTypes
             if availableTypes.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -271,14 +275,14 @@ struct EnhancedFilterSheetView: View {
     private var sortSection: some View {
         Section("Sort & Ranking") {
             Picker("Sort", selection: $selection.sort) {
-                ForEach(schema.sorts ?? ["Popular", "Latest", "Top Rated", "A-Z"], id: \.self) { sort in
+                ForEach(currentSchema.sorts ?? ["Popular", "Latest", "Top Rated", "A-Z"], id: \.self) { sort in
                     Text(sort).tag(sort)
                 }
             }
             .pickerStyle(.menu)
 
             if selection.sort == "Popular" {
-                let windows = schema.popularWindows ?? ExtensionFilterSchema.defaultPopularWindows
+                let windows = currentSchema.popularWindows ?? ExtensionFilterSchema.defaultPopularWindows
                 Picker("Popular Window", selection: $selection.popularWindow) {
                     ForEach(windows, id: \.self) { win in
                         Text(win).tag(win)
@@ -293,14 +297,14 @@ struct EnhancedFilterSheetView: View {
         @Bindable var bindableStore = store
         return Section("Language, Status & Content") {
             Picker("Language", selection: $selection.language) {
-                ForEach(schema.languages ?? ExtensionFilterSchema.defaultLanguages, id: \.self) { lang in
+                ForEach(currentSchema.languages ?? ExtensionFilterSchema.defaultLanguages, id: \.self) { lang in
                     Text(lang).tag(lang)
                 }
             }
             .pickerStyle(.menu)
 
             Picker("Status", selection: $selection.status) {
-                ForEach(schema.statuses ?? ["Any", "Ongoing", "Completed", "Hiatus"], id: \.self) { status in
+                ForEach(currentSchema.statuses ?? ["Any", "Ongoing", "Completed", "Hiatus"], id: \.self) { status in
                     Text(status).tag(status)
                 }
             }

@@ -40,6 +40,19 @@ private final class ContextState: @unchecked Sendable {
     }
 }
 
+/// Sendable values accepted by JavaScriptCore. Convert to `Any` only on the locked JS queue.
+private enum JSArgument: Sendable {
+    case string(String)
+    case integer(Int)
+
+    var foundationValue: Any {
+        switch self {
+        case .string(let value): return value
+        case .integer(let value): return value
+        }
+    }
+}
+
 /// Executes standalone `.js` manga source extensions inside a sandboxed `JavaScriptCore` runtime
 /// AND routes `suwayomi::*` sources to `SuwayomiClient`.
 public actor ExtensionEngine {
@@ -107,11 +120,6 @@ public actor ExtensionEngine {
         if sourceId.hasPrefix(SuwayomiClient.sourcePrefix) {
             return ExtensionFilterSchema()
         }
-        guard let state = states[sourceId],
-              let fn = state.context.objectForKeyedSubscript("getFilterSchema"),
-              !fn.isUndefined else {
-            return ExtensionFilterSchema()
-        }
         do {
             let raw = try await callJSONFunction(sourceId: sourceId, name: "getFilterSchema", args: [])
             return (try? JSONDecoder().decode(ExtensionFilterSchema.self, from: Data(raw.utf8))) ?? ExtensionFilterSchema()
@@ -124,7 +132,7 @@ public actor ExtensionEngine {
         if let rawId = suwayomiRawId(sourceId) {
             return try await SuwayomiClient.shared.fetchSourceManga(rawSourceId: rawId, type: "POPULAR", page: page)
         }
-        let raw = try await callJSONFunction(sourceId: sourceId, name: "getPopular", args: [page])
+        let raw = try await callJSONFunction(sourceId: sourceId, name: "getPopular", args: [.integer(page)])
         return try await decodeMangaList(raw, sourceId: sourceId)
     }
 
@@ -132,7 +140,7 @@ public actor ExtensionEngine {
         if let rawId = suwayomiRawId(sourceId) {
             return try await SuwayomiClient.shared.fetchSourceManga(rawSourceId: rawId, type: "LATEST", page: page)
         }
-        let raw = try await callJSONFunction(sourceId: sourceId, name: "getLatest", args: [page])
+        let raw = try await callJSONFunction(sourceId: sourceId, name: "getLatest", args: [.integer(page)])
         return try await decodeMangaList(raw, sourceId: sourceId)
     }
 
@@ -145,10 +153,8 @@ public actor ExtensionEngine {
         }
         let filterData = try JSONEncoder().encode(filters)
         let filterJSON = String(data: filterData, encoding: .utf8) ?? "{}"
-        if let state = states[sourceId],
-           let fn = state.context.objectForKeyedSubscript("getFiltered"),
-           !fn.isUndefined {
-            let raw = try await callJSONFunction(sourceId: sourceId, name: "getFiltered", args: [filterJSON, page])
+        if await hasJSFunction(sourceId: sourceId, name: "getFiltered") {
+            let raw = try await callJSONFunction(sourceId: sourceId, name: "getFiltered", args: [.string(filterJSON), .integer(page)])
             return try await decodeMangaList(raw, sourceId: sourceId)
         }
         if filters.sort == "Latest" {
@@ -161,9 +167,9 @@ public actor ExtensionEngine {
         if let rawId = suwayomiRawId(sourceId) {
             return try await SuwayomiClient.shared.fetchSourceManga(rawSourceId: rawId, type: "SEARCH", page: page, query: query)
         }
-        var args: [Any] = [query, page]
+        var args: [JSArgument] = [.string(query), .integer(page)]
         if let filters, let data = try? JSONEncoder().encode(filters), let json = String(data: data, encoding: .utf8) {
-            args.append(json)
+            args.append(.string(json))
         }
         let raw = try await callJSONFunction(sourceId: sourceId, name: "search", args: args)
         return try await decodeMangaList(raw, sourceId: sourceId)
@@ -181,27 +187,30 @@ public actor ExtensionEngine {
         }
         
         // Try JS-based autocomplete if available
-        if let state = states[sourceId] {
-            if let fn = state.context.objectForKeyedSubscript("suggestFilterOptions"), !fn.isUndefined {
-                do {
-                    let raw = try await callJSONFunction(sourceId: sourceId, name: "suggestFilterOptions", args: [kind, query])
-                    if let suggestions = try? JSONDecoder().decode([FilterSuggestion].self, from: Data(raw.utf8)) {
-                        // Cache the result (capped to prevent unbounded growth)
-                        suggestionCache[cacheKey] = (suggestions, Date())
-                        if suggestionCache.count > 300,
-                           let oldest = suggestionCache.min(by: { $0.value.timestamp < $1.value.timestamp })?.key {
-                            suggestionCache.removeValue(forKey: oldest)
-                        }
-                        return suggestions
-                    }
-                } catch {
-                    // Fall through
+        if await hasJSFunction(sourceId: sourceId, name: "suggestFilterOptions") {
+            do {
+                let raw = try await callJSONFunction(sourceId: sourceId, name: "suggestFilterOptions", args: [.string(kind), .string(query)])
+                if let suggestions = try? JSONDecoder().decode([FilterSuggestion].self, from: Data(raw.utf8)) {
+                    cacheSuggestions(suggestions, for: cacheKey)
+                    return suggestions
                 }
+            } catch {
+                // Fall through to local matching.
             }
         }
         
         // No suggestions available
         return []
+    }
+
+    private func cacheSuggestions(_ suggestions: [FilterSuggestion], for key: String) {
+        while suggestionCache[key] == nil && suggestionCache.count >= 300 {
+            guard let oldestKey = suggestionCache.min(by: { $0.value.timestamp < $1.value.timestamp })?.key else {
+                break
+            }
+            suggestionCache.removeValue(forKey: oldestKey)
+        }
+        suggestionCache[key] = (suggestions, Date())
     }
 
     /// Suggests filter options based on live site autocomplete or local fuzzy matching
@@ -242,9 +251,9 @@ public actor ExtensionEngine {
         
         // Case-insensitive prefix matching and fuzzy (edit-distance) matching
         let lowerQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !lowerQuery.isEmpty else { return [] }
-        
         let queryChars = Array(lowerQuery)
+        guard !queryChars.isEmpty else { return [] }
+        
         var matches: [(String, Int)] = []
         for candidate in candidates {
             let lowerCandidate = candidate.lowercased()
@@ -255,9 +264,11 @@ public actor ExtensionEngine {
                 // Fuzzy match: check if query is subsequence of candidate
                 var j = 0
                 var fuzzyMatches = 0
-                for c in lowerCandidate where j < queryChars.count && c == queryChars[j] {
-                    j += 1
-                    fuzzyMatches += 1
+                for c in lowerCandidate {
+                    if j < queryChars.count && c == queryChars[j] {
+                        j += 1
+                        fuzzyMatches += 1
+                    }
                 }
                 // Accept fuzzy matches with > 70% match rate
                 if fuzzyMatches > queryChars.count * 3 / 4 {
@@ -283,7 +294,7 @@ public actor ExtensionEngine {
         if let rawId = suwayomiRawId(sourceId) {
             return try await SuwayomiClient.shared.fetchMangaDetails(rawSourceId: rawId, mangaId: mangaId)
         }
-        let raw = try await callJSONFunction(sourceId: sourceId, name: "getMangaDetails", args: [mangaId])
+        let raw = try await callJSONFunction(sourceId: sourceId, name: "getMangaDetails", args: [.string(mangaId)])
         struct JSMangaDetail: Decodable {
             let id: String
             let title: String
@@ -343,12 +354,10 @@ public actor ExtensionEngine {
     /// Fetches a live `/tags` directory page from extensions that implement `fetchTagDirectory(page)`
     /// and merges the discovered tags into the persistent learned filters store.
     public func fetchTagDirectory(sourceId: String, page: Int = 1) async -> [String] {
-        guard let state = states[sourceId],
-              let fn = state.context.objectForKeyedSubscript("fetchTagDirectory"),
-              !fn.isUndefined else {
+        guard await hasJSFunction(sourceId: sourceId, name: "fetchTagDirectory") else {
             return []
         }
-        guard let raw = try? await callJSONFunction(sourceId: sourceId, name: "fetchTagDirectory", args: [page]),
+        guard let raw = try? await callJSONFunction(sourceId: sourceId, name: "fetchTagDirectory", args: [.integer(page)]),
               let tags = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) else {
             return []
         }
@@ -360,7 +369,7 @@ public actor ExtensionEngine {
         if let rawId = suwayomiRawId(sourceId) {
             return try await SuwayomiClient.shared.fetchChapters(rawSourceId: rawId, mangaId: mangaId)
         }
-        let raw = try await callJSONFunction(sourceId: sourceId, name: "getChapters", args: [mangaId])
+        let raw = try await callJSONFunction(sourceId: sourceId, name: "getChapters", args: [.string(mangaId)])
         struct JSChapter: Decodable {
             let id: String
             let title: String
@@ -369,18 +378,21 @@ public actor ExtensionEngine {
             let uploadedAt: String?
         }
         let items = try JSONDecoder().decode([JSChapter].self, from: Data(raw.utf8))
-        let groupSet = Set(items.compactMap { ch -> String? in
-            guard let s = ch.scanlator,
-                  let range = s.range(of: #"(?i)^group:\s*(.+)$"#, options: .regularExpression)
-            else { return nil }
-            let name = s[range]
-                .replacingOccurrences(of: #"(?i)^group:\s*"#, with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return name.isEmpty ? nil : name
-        })
-        if !groupSet.isEmpty {
-            await LibraryStore.shared.recordLearnedFilters(sourceId: sourceId, groups: Array(groupSet))
+        let groupRegex = try? NSRegularExpression(pattern: #"(?im)^\s*Group:\s*(.+?)\s*$"#)
+        let learnedGroups = items.compactMap { item -> String? in
+            guard let scanlator = item.scanlator,
+                  let match = groupRegex?.firstMatch(
+                    in: scanlator,
+                    range: NSRange(scanlator.startIndex..., in: scanlator)
+                  ),
+                  let range = Range(match.range(at: 1), in: scanlator) else {
+                return nil
+            }
+            let group = scanlator[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            return group.isEmpty ? nil : group
         }
+        await LibraryStore.shared.recordLearnedFilters(sourceId: sourceId, groups: learnedGroups)
+
         return items.map {
             Chapter(
                 id: $0.id,
@@ -398,7 +410,7 @@ public actor ExtensionEngine {
         if suwayomiRawId(sourceId) != nil {
             return try await SuwayomiClient.shared.fetchChapterPages(chapterId: chapterId)
         }
-        let raw = try await callJSONFunction(sourceId: sourceId, name: "getPages", args: [chapterId])
+        let raw = try await callJSONFunction(sourceId: sourceId, name: "getPages", args: [.string(chapterId)])
         struct JSPage: Decodable {
             let index: Int
             let imageURL: String
@@ -699,16 +711,24 @@ public actor ExtensionEngine {
         }
     }
 
-    private func callJSONFunction(sourceId: String, name: String, args: [Any]) async throws -> String {
+    private func hasJSFunction(sourceId: String, name: String) async -> Bool {
+        guard let state = states[sourceId] else { return false }
+        return await withCheckedContinuation { continuation in
+            workQueue.addOperation {
+                state.lock.lock()
+                defer { state.lock.unlock() }
+                let exists = state.context.objectForKeyedSubscript(name).map { !$0.isUndefined } ?? false
+                continuation.resume(returning: exists)
+            }
+        }
+    }
+
+    private func callJSONFunction(sourceId: String, name: String, args: [JSArgument]) async throws -> String {
         guard let state = states[sourceId] else {
             throw ExtensionError.sourceNotFound(sourceId)
         }
         return try await withCheckedThrowingContinuation { continuation in
             workQueue.addOperation {
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
                 state.lock.lock()
                 defer { state.lock.unlock() }
 
@@ -719,7 +739,8 @@ public actor ExtensionEngine {
                     return
                 }
                 ctx.exception = nil
-                let result = fn.call(withArguments: args)
+                let arguments = args.map(\.foundationValue)
+                let result = fn.call(withArguments: arguments)
                 if let exception = ctx.exception {
                     continuation.resume(throwing: ExtensionError.jsException(exception.toString() ?? "Unknown JS error"))
                     return
@@ -751,24 +772,28 @@ public actor ExtensionEngine {
             let status: String?
             let genres: [String]?
             let tags: [String]?
+            let themes: [String]?
         }
         let items = try JSONDecoder().decode([JSMangaSummary].self, from: Data(raw.utf8))
-        let stripCount: (String) -> String = { rawTag in
-            rawTag.replacingOccurrences(
-                of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#,
-                with: "",
-                options: .regularExpression
-            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean: ([String]) -> [String] = { values in
+            values.map {
+                $0.replacingOccurrences(
+                    of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#,
+                    with: "",
+                    options: .regularExpression
+                ).trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { !$0.isEmpty }
         }
-        let harvestedTags = items.compactMap(\.tags).flatMap { $0 }.map(stripCount).filter { !$0.isEmpty }
-        let harvestedGenres = items.compactMap(\.genres).flatMap { $0 }.map(stripCount).filter { !$0.isEmpty }
-        if !harvestedTags.isEmpty || !harvestedGenres.isEmpty {
-            await LibraryStore.shared.recordLearnedFilters(
-                sourceId: sourceId,
-                tags: harvestedTags,
-                genres: harvestedGenres
-            )
-        }
+        let learnedTags = clean(items.flatMap { $0.tags ?? [] })
+        let learnedGenres = clean(items.flatMap { $0.genres ?? [] })
+        let learnedThemes = clean(items.flatMap { $0.themes ?? [] })
+        await LibraryStore.shared.recordLearnedFilters(
+            sourceId: sourceId,
+            tags: learnedTags.isEmpty ? learnedGenres : learnedTags,
+            genres: learnedGenres,
+            themes: learnedThemes
+        )
+
         return items.map {
             Manga(
                 id: $0.id,
@@ -776,7 +801,8 @@ public actor ExtensionEngine {
                 title: $0.title,
                 coverURL: $0.coverURL,
                 author: $0.author,
-                status: $0.status
+                status: $0.status,
+                genres: Array(Set(clean(($0.genres ?? []) + ($0.tags ?? []) + ($0.themes ?? [])))).sorted()
             )
         }
     }
@@ -794,22 +820,15 @@ public actor ExtensionEngine {
             }
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
+            request.cachePolicy = .reloadIgnoringLocalCacheData
             Self.applyHeaders(headersJSON, to: &request)
             let (body, statusCode, finalURL, respHeaders, netErr) = Self.performSyncRequest(request, using: session)
-            let lower = body.lowercased()
-            let needsCF = statusCode == 403 || statusCode == 503
-                || lower.contains("just a moment")
-                || lower.contains("cf-browser-verification")
-                || lower.contains("cf-turnstile")
-                || lower.contains("verifying you are human")
-            if needsCF {
-                let solvedHTML = Self.performSyncWebViewFetch(url: url, waitSeconds: 12, selector: nil)
-                if solvedHTML.isEmpty {
-                    let msg = "HTTP \(statusCode) Cloudflare Challenge — tap Verify in WebView"
-                    state?.lastError = msg
-                    return Self.encodeMetaResponse(statusCode: statusCode, body: "", finalURL: finalURL, headers: respHeaders, error: msg)
-                }
-                return Self.encodeMetaResponse(statusCode: 200, body: solvedHTML, finalURL: url.absoluteString, headers: respHeaders, error: nil)
+            let needsManualVerification = statusCode == 403 || statusCode == 503
+                || WebViewSolver.isVerificationPage(body)
+            if needsManualVerification {
+                let msg = "Manual verification required for \(url.host ?? "this site"). Tap Verify in WebView, complete the check, close the sheet, then retry."
+                state?.lastError = msg
+                return Self.encodeMetaResponse(statusCode: statusCode, body: "", finalURL: finalURL, headers: respHeaders, error: msg)
             }
             if let netErr {
                 state?.lastError = netErr
@@ -826,20 +845,14 @@ public actor ExtensionEngine {
             }
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
+            request.cachePolicy = .reloadIgnoringLocalCacheData
             Self.applyHeaders(headersJSON, to: &request)
             let (body, statusCode, _, _, netErr) = Self.performSyncRequest(request, using: session)
-            let lower = body.lowercased()
-            let needsCF = statusCode == 403 || statusCode == 503
-                || lower.contains("just a moment")
-                || lower.contains("cf-browser-verification")
-                || lower.contains("cf-turnstile")
-                || lower.contains("verifying you are human")
-            if needsCF {
-                let solved = Self.performSyncWebViewFetch(url: url, waitSeconds: 12, selector: nil)
-                if solved.isEmpty {
-                    state?.lastError = "HTTP \(statusCode) Cloudflare Challenge — tap Verify in WebView"
-                }
-                return solved
+            let needsManualVerification = statusCode == 403 || statusCode == 503
+                || WebViewSolver.isVerificationPage(body)
+            if needsManualVerification {
+                state?.lastError = "Manual verification required for \(url.host ?? "this site"). Tap Verify in WebView, complete the check, close the sheet, then retry."
+                return ""
             }
             if let netErr {
                 state?.lastError = netErr
@@ -854,6 +867,10 @@ public actor ExtensionEngine {
             let waitSec: TimeInterval = (waitVal?.isNumber == true) ? max(3, min(30, waitVal!.toDouble())) : 12
             let selector: String? = (selectorVal?.isString == true) ? selectorVal?.toString() : nil
             let html = Self.performSyncWebViewFetch(url: url, waitSeconds: waitSec, selector: selector)
+            if WebViewSolver.isVerificationPage(html) {
+                state?.lastError = "Manual verification required for \(url.host ?? "this site"). Tap Verify in WebView, complete the check, close the sheet, then retry."
+                return ""
+            }
             if html.isEmpty {
                 state?.lastError = "WebView failed to load \(url.host ?? urlString)"
             }

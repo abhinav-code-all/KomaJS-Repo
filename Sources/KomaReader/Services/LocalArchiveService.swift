@@ -2,9 +2,17 @@ import Foundation
 import Compression
 
 /// Pure-Swift `.cbz` / `.zip` archive extractor using Apple's `Compression` framework.
-/// Allows importing local manga/manhwa files from the iOS Files app with zero external dependencies.
+/// Reads the central directory so data-descriptor entries and Zip64 archives work.
 public enum LocalArchiveService {
     public static let localSourceId = "local.archive"
+
+    private static let localFileHeaderSignature: UInt32 = 0x04034B50
+    private static let centralDirectorySignature: UInt32 = 0x02014B50
+    private static let endOfCentralDirectorySignature: UInt32 = 0x06054B50
+    private static let zip64EndOfCentralDirectoryLocatorSignature: UInt32 = 0x07064B50
+    private static let zip64EndOfCentralDirectorySignature: UInt32 = 0x06064B50
+    private static let zip64ExtraFieldID: UInt16 = 0x0001
+    private static let maxImageSize = 256 * 1024 * 1024
 
     public static func importCBZ(from fileURL: URL) throws -> (manga: Manga, chapter: Chapter, pages: [MangaPage]) {
         let data = try Data(contentsOf: fileURL)
@@ -69,82 +77,322 @@ public enum LocalArchiveService {
         return try? JSONDecoder().decode([MangaPage].self, from: data)
     }
 
-    // MARK: - Minimal ZIP Local-Header Reader
+    // MARK: - ZIP Central-Directory Reader
 
     private struct ZipEntry {
         let name: String
         let data: Data
     }
 
+    private struct DirectoryInfo {
+        let entryCount: UInt64
+        let offset: UInt64
+        let size: UInt64
+    }
+
     private static func extractImages(from zipData: Data) throws -> [ZipEntry] {
-        var offset = 0
-        var results: [ZipEntry] = []
-        let imageExts = Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic"])
-
-        while offset + 30 <= zipData.count {
-            let sig = readUInt32(zipData, at: offset)
-            guard sig == 0x04034B50 else { break } // Local file header signature PK\x03\x04
-
-            let method = readUInt16(zipData, at: offset + 8)
-            let compSize = Int(readUInt32(zipData, at: offset + 18))
-            let uncompSize = Int(readUInt32(zipData, at: offset + 22))
-            let nameLen = Int(readUInt16(zipData, at: offset + 26))
-            let extraLen = Int(readUInt16(zipData, at: offset + 28))
-
-            let nameStart = offset + 30
-            let dataStart = nameStart + nameLen + extraLen
-            guard dataStart + compSize <= zipData.count else { break }
-
-            let nameData = zipData.subdata(in: nameStart..<(nameStart + nameLen))
-            let fileName = String(data: nameData, encoding: .utf8) ?? ""
-            let ext = (fileName as NSString).pathExtension.lowercased()
-
-            if !fileName.hasSuffix("/") && !fileName.contains("__MACOSX") && imageExts.contains(ext) && compSize > 0 {
-                let compressed = zipData.subdata(in: dataStart..<(dataStart + compSize))
-                if method == 0 {
-                    results.append(ZipEntry(name: fileName, data: compressed))
-                } else if method == 8, let inflated = inflateRaw(compressed, expectedSize: max(uncompSize, compSize * 4)) {
-                    results.append(ZipEntry(name: fileName, data: inflated))
-                }
-            }
-
-            offset = dataStart + compSize
+        guard let directory = centralDirectory(in: zipData),
+              directory.entryCount <= 100_000,
+              directory.offset <= UInt64(Int.max),
+              directory.size <= UInt64(Int.max) else {
+            throw archiveError("Invalid or unsupported ZIP central directory.")
         }
 
-        if results.isEmpty {
-            throw NSError(domain: "LocalArchiveService", code: 1, userInfo: [NSLocalizedDescriptionKey: "No readable image pages found in archive."])
+        let centralStart = Int(directory.offset)
+        let (centralEnd, overflow) = centralStart.addingReportingOverflow(Int(directory.size))
+        guard !overflow, centralEnd <= zipData.count else {
+            throw archiveError("ZIP central directory exceeds the archive bounds.")
+        }
+
+        let imageExts = Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic"])
+        var results: [ZipEntry] = []
+        var cursor = centralStart
+
+        for _ in 0..<Int(directory.entryCount) {
+            guard cursor <= centralEnd - 46,
+                  readUInt32(zipData, at: cursor) == centralDirectorySignature,
+                  let flags = readUInt16(zipData, at: cursor + 8),
+                  let method = readUInt16(zipData, at: cursor + 10),
+                  let compressed32 = readUInt32(zipData, at: cursor + 20),
+                  let uncompressed32 = readUInt32(zipData, at: cursor + 24),
+                  let nameLength = readUInt16(zipData, at: cursor + 28),
+                  let extraLength = readUInt16(zipData, at: cursor + 30),
+                  let commentLength = readUInt16(zipData, at: cursor + 32),
+                  let diskStart16 = readUInt16(zipData, at: cursor + 34),
+                  let localOffset32 = readUInt32(zipData, at: cursor + 42) else {
+                break
+            }
+
+            let variableLength = Int(nameLength) + Int(extraLength) + Int(commentLength)
+            let (recordEnd, recordOverflow) = (cursor + 46).addingReportingOverflow(variableLength)
+            guard !recordOverflow, recordEnd <= centralEnd else { break }
+
+            let nameStart = cursor + 46
+            let nameEnd = nameStart + Int(nameLength)
+            let extraStart = nameEnd
+            let extraEnd = extraStart + Int(extraLength)
+            let nameData = zipData.subdata(in: nameStart..<nameEnd)
+            let fileName = String(data: nameData, encoding: .utf8)
+                ?? String(decoding: nameData, as: UTF8.self)
+
+            let needsUncompressed = uncompressed32 == UInt32.max
+            let needsCompressed = compressed32 == UInt32.max
+            let needsLocalOffset = localOffset32 == UInt32.max
+            let needsDiskStart = diskStart16 == UInt16.max
+
+            var compressedSize = UInt64(compressed32)
+            var uncompressedSize = UInt64(uncompressed32)
+            var localHeaderOffset = UInt64(localOffset32)
+            var diskStart = UInt32(diskStart16)
+
+            if needsUncompressed || needsCompressed || needsLocalOffset || needsDiskStart {
+                let extra = zipData.subdata(in: extraStart..<extraEnd)
+                guard let zip64 = parseZip64Extra(
+                    extra,
+                    needsUncompressed: needsUncompressed,
+                    needsCompressed: needsCompressed,
+                    needsLocalOffset: needsLocalOffset,
+                    needsDiskStart: needsDiskStart
+                ) else {
+                    cursor = recordEnd
+                    continue
+                }
+                if let value = zip64.uncompressedSize { uncompressedSize = value }
+                if let value = zip64.compressedSize { compressedSize = value }
+                if let value = zip64.localHeaderOffset { localHeaderOffset = value }
+                if let value = zip64.diskStart { diskStart = value }
+            }
+
+            cursor = recordEnd
+
+            // Bit 0 means encrypted. Multi-disk entries are not supported.
+            guard flags & 0x0001 == 0,
+                  diskStart == 0,
+                  !fileName.hasSuffix("/"),
+                  !fileName.contains("__MACOSX"),
+                  imageExts.contains((fileName as NSString).pathExtension.lowercased()),
+                  compressedSize > 0,
+                  uncompressedSize > 0,
+                  uncompressedSize <= UInt64(maxImageSize),
+                  localHeaderOffset <= UInt64(Int.max),
+                  compressedSize <= UInt64(Int.max) else {
+                continue
+            }
+
+            let localOffset = Int(localHeaderOffset)
+            guard localOffset <= zipData.count - 30,
+                  readUInt32(zipData, at: localOffset) == localFileHeaderSignature,
+                  let localFlags = readUInt16(zipData, at: localOffset + 6),
+                  let localMethod = readUInt16(zipData, at: localOffset + 8),
+                  let localNameLength = readUInt16(zipData, at: localOffset + 26),
+                  let localExtraLength = readUInt16(zipData, at: localOffset + 28),
+                  localMethod == method,
+                  localFlags & 0x0001 == 0 else {
+                continue
+            }
+
+            // Central-directory sizes are authoritative. This handles general-purpose bit 3,
+            // where local-header sizes are zero and the actual sizes follow the file data.
+            let localVariableLength = Int(localNameLength) + Int(localExtraLength)
+            let (dataStart, dataStartOverflow) = (localOffset + 30).addingReportingOverflow(localVariableLength)
+            guard !dataStartOverflow,
+                  dataStart <= zipData.count,
+                  compressedSize <= UInt64(zipData.count - dataStart) else {
+                continue
+            }
+
+            let compressedRange = dataStart..<(dataStart + Int(compressedSize))
+            let compressedData = zipData.subdata(in: compressedRange)
+            let pageData: Data?
+
+            switch method {
+            case 0:
+                pageData = compressedSize == uncompressedSize ? compressedData : nil
+            case 8:
+                pageData = inflateRaw(compressedData, expectedSize: Int(uncompressedSize))
+            default:
+                pageData = nil
+            }
+
+            if let pageData, !pageData.isEmpty {
+                results.append(ZipEntry(name: fileName, data: pageData))
+            }
+        }
+
+        guard !results.isEmpty else {
+            throw archiveError("No readable image pages found in archive. The ZIP may use an unsupported compression method or contain damaged entries.")
         }
         return results
     }
 
+    private static func centralDirectory(in data: Data) -> DirectoryInfo? {
+        guard data.count >= 22 else { return nil }
+        let minimumOffset = max(0, data.count - 22 - 65_535)
+        var endOffset = data.count - 22
+
+        while endOffset >= minimumOffset {
+            if readUInt32(data, at: endOffset) == endOfCentralDirectorySignature,
+               let commentLength = readUInt16(data, at: endOffset + 20),
+               endOffset + 22 + Int(commentLength) == data.count,
+               let diskNumber = readUInt16(data, at: endOffset + 4),
+               let centralDisk = readUInt16(data, at: endOffset + 6),
+               let entriesOnDisk = readUInt16(data, at: endOffset + 8),
+               let totalEntries = readUInt16(data, at: endOffset + 10),
+               let centralSize32 = readUInt32(data, at: endOffset + 12),
+               let centralOffset32 = readUInt32(data, at: endOffset + 16) {
+                guard diskNumber == 0, centralDisk == 0,
+                      entriesOnDisk == totalEntries || entriesOnDisk == UInt16.max else {
+                    return nil
+                }
+
+                let requiresZip64 = totalEntries == UInt16.max
+                    || centralSize32 == UInt32.max
+                    || centralOffset32 == UInt32.max
+
+                if requiresZip64 {
+                    guard endOffset >= 20,
+                          readUInt32(data, at: endOffset - 20) == zip64EndOfCentralDirectoryLocatorSignature,
+                          let zip64Disk = readUInt32(data, at: endOffset - 16),
+                          let zip64RecordOffset = readUInt64(data, at: endOffset - 12),
+                          let totalDisks = readUInt32(data, at: endOffset - 4),
+                          zip64Disk == 0, totalDisks == 1,
+                          zip64RecordOffset <= UInt64(Int.max) else {
+                        return nil
+                    }
+
+                    let recordOffset = Int(zip64RecordOffset)
+                    guard recordOffset >= 0, recordOffset <= data.count - 56,
+                          readUInt32(data, at: recordOffset) == zip64EndOfCentralDirectorySignature,
+                          let recordSize = readUInt64(data, at: recordOffset + 4),
+                          recordSize >= 44,
+                          recordSize <= UInt64(data.count - recordOffset - 12),
+                          let zip64DiskNumber = readUInt32(data, at: recordOffset + 16),
+                          let zip64CentralDisk = readUInt32(data, at: recordOffset + 20),
+                          let zip64EntriesOnDisk = readUInt64(data, at: recordOffset + 24),
+                          let zip64TotalEntries = readUInt64(data, at: recordOffset + 32),
+                          let zip64CentralSize = readUInt64(data, at: recordOffset + 40),
+                          let zip64CentralOffset = readUInt64(data, at: recordOffset + 48),
+                          zip64DiskNumber == 0, zip64CentralDisk == 0,
+                          zip64EntriesOnDisk == zip64TotalEntries else {
+                        return nil
+                    }
+                    return DirectoryInfo(
+                        entryCount: zip64TotalEntries,
+                        offset: zip64CentralOffset,
+                        size: zip64CentralSize
+                    )
+                }
+
+                return DirectoryInfo(
+                    entryCount: UInt64(totalEntries),
+                    offset: UInt64(centralOffset32),
+                    size: UInt64(centralSize32)
+                )
+            }
+            endOffset -= 1
+        }
+        return nil
+    }
+
+    private static func parseZip64Extra(
+        _ extra: Data,
+        needsUncompressed: Bool,
+        needsCompressed: Bool,
+        needsLocalOffset: Bool,
+        needsDiskStart: Bool
+    ) -> (uncompressedSize: UInt64?, compressedSize: UInt64?, localHeaderOffset: UInt64?, diskStart: UInt32?)? {
+        var cursor = 0
+        while cursor <= extra.count - 4 {
+            guard let fieldID = readUInt16(extra, at: cursor),
+                  let fieldLength = readUInt16(extra, at: cursor + 2) else {
+                return nil
+            }
+            let valueStart = cursor + 4
+            let valueEnd = valueStart + Int(fieldLength)
+            guard valueEnd <= extra.count else { return nil }
+
+            if fieldID == zip64ExtraFieldID {
+                var valueCursor = valueStart
+                var uncompressed: UInt64?
+                var compressed: UInt64?
+                var localOffset: UInt64?
+                var disk: UInt32?
+
+                if needsUncompressed {
+                    guard let value = readUInt64(extra, at: valueCursor) else { return nil }
+                    uncompressed = value
+                    valueCursor += 8
+                }
+                if needsCompressed {
+                    guard let value = readUInt64(extra, at: valueCursor) else { return nil }
+                    compressed = value
+                    valueCursor += 8
+                }
+                if needsLocalOffset {
+                    guard let value = readUInt64(extra, at: valueCursor) else { return nil }
+                    localOffset = value
+                    valueCursor += 8
+                }
+                if needsDiskStart {
+                    guard let value = readUInt32(extra, at: valueCursor) else { return nil }
+                    disk = value
+                }
+                return (uncompressed, compressed, localOffset, disk)
+            }
+            cursor = valueEnd
+        }
+        return nil
+    }
+
+    /// ZIP method 8 stores raw RFC 1951 DEFLATE data. COMPRESSION_ZLIB expects this raw form.
     private static func inflateRaw(_ data: Data, expectedSize: Int) -> Data? {
-        let dstCapacity = max(expectedSize, 65536)
-        var dst = Data(count: dstCapacity)
-        let decoded = data.withUnsafeBytes { srcPtr in
-            dst.withUnsafeMutableBytes { dstPtr in
-                compression_decode_buffer(
-                    dstPtr.bindMemory(to: UInt8.self).baseAddress!,
-                    dstCapacity,
-                    srcPtr.bindMemory(to: UInt8.self).baseAddress!,
+        guard expectedSize > 0, expectedSize <= maxImageSize, !data.isEmpty else { return nil }
+        var output = Data(count: expectedSize)
+
+        let decodedCount = data.withUnsafeBytes { sourceBuffer -> Int in
+            guard let source = sourceBuffer.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+            return output.withUnsafeMutableBytes { destinationBuffer -> Int in
+                guard let destination = destinationBuffer.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_decode_buffer(
+                    destination,
+                    expectedSize,
+                    source,
                     data.count,
                     nil,
                     COMPRESSION_ZLIB
                 )
             }
         }
-        guard decoded > 0 else { return nil }
-        dst.count = decoded
-        return dst
+
+        guard decodedCount == expectedSize else { return nil }
+        output.count = decodedCount
+        return output
     }
 
-    private static func readUInt16(_ data: Data, at offset: Int) -> UInt16 {
-        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+    private static func readUInt16(_ data: Data, at offset: Int) -> UInt16? {
+        guard offset >= 0, offset <= data.count - 2 else { return nil }
+        return UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
     }
 
-    private static func readUInt32(_ data: Data, at offset: Int) -> UInt32 {
-        UInt32(data[offset])
+    private static func readUInt32(_ data: Data, at offset: Int) -> UInt32? {
+        guard offset >= 0, offset <= data.count - 4 else { return nil }
+        return UInt32(data[offset])
             | (UInt32(data[offset + 1]) << 8)
             | (UInt32(data[offset + 2]) << 16)
             | (UInt32(data[offset + 3]) << 24)
+    }
+
+    private static func readUInt64(_ data: Data, at offset: Int) -> UInt64? {
+        guard offset >= 0, offset <= data.count - 8 else { return nil }
+        return UInt64(readUInt32(data, at: offset) ?? 0)
+            | (UInt64(readUInt32(data, at: offset + 4) ?? 0) << 32)
+    }
+
+    private static func archiveError(_ message: String) -> NSError {
+        NSError(
+            domain: "LocalArchiveService",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
     }
 }

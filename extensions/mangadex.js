@@ -80,13 +80,28 @@
 
     function mapMangaList(parsed) {
         if (!parsed || !parsed.data) return "[]";
-        const results = parsed.data.map(m => ({
-            id: m.id,
-            title: pickTitle(m.attributes),
-            coverURL: pickCover(m),
-            status: m.attributes.status || null,
-            genres: (m.attributes.tags || []).map(t => t.attributes && t.attributes.name && t.attributes.name.en).filter(Boolean)
-        }));
+        const results = parsed.data.map(m => {
+            const tagEntries = (m.attributes && Array.isArray(m.attributes.tags)) ? m.attributes.tags : [];
+            const tagName = (tag) => tag && tag.attributes && tag.attributes.name
+                ? tag.attributes.name.en
+                : null;
+            const tags = Array.from(new Set(tagEntries.map(tagName).filter(Boolean)));
+            const genres = Array.from(new Set(tagEntries
+                .filter(tag => tag && tag.attributes && tag.attributes.group === "genre")
+                .map(tagName).filter(Boolean)));
+            const themes = Array.from(new Set(tagEntries
+                .filter(tag => tag && tag.attributes && tag.attributes.group === "theme")
+                .map(tagName).filter(Boolean)));
+            return {
+                id: m.id,
+                title: pickTitle(m.attributes),
+                coverURL: pickCover(m),
+                status: m.attributes.status || null,
+                tags: tags,
+                genres: genres,
+                themes: themes
+            };
+        });
         return JSON.stringify(results);
     }
 

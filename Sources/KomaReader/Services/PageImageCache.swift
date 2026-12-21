@@ -8,6 +8,7 @@ public final class PageImageCache {
     public static let shared = PageImageCache()
 
     private let memoryCache = NSCache<NSString, UIImage>()
+    private let diskQueue = DispatchQueue(label: "com.komareader.page-image-disk", qos: .utility)
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private let diskDir: URL
     private let session: URLSession
@@ -34,7 +35,9 @@ public final class PageImageCache {
         let cacheKey = "\(sourceId ?? "any")::\(urlString)"
         memoryCache.removeObject(forKey: cacheKey as NSString)
         let diskFile = diskURL(for: cacheKey)
-        try? FileManager.default.removeItem(at: diskFile)
+        diskQueue.async {
+            try? FileManager.default.removeItem(at: diskFile)
+        }
     }
 
     /// Loads a cover or general remote image with automatic source headers (`Referer`, `Origin`, `User-Agent`, Suwayomi auth).
@@ -117,7 +120,10 @@ public final class PageImageCache {
             }
             guard let data = fetchedData, let img = UIImage(data: data) else { return nil }
             memoryCache.setObject(img, forKey: cacheKey as NSString, cost: data.count)
-            try? data.write(to: diskFile, options: .atomic)
+            let diskURL = diskFile
+            diskQueue.async {
+                try? data.write(to: diskURL, options: .atomic)
+            }
             return img
         }
 

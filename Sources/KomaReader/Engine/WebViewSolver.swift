@@ -4,13 +4,13 @@ import SwiftUI
 import UIKit
 import Observation
 
-/// Off-screen window-attached & interactive WKWebView helper that renders JS-heavy sites,
-/// solves Cloudflare JS challenges, and syncs cookies with `HTTPCookieStorage.shared`.
+/// Shared WebKit session bridge. Human-verification pages are never solved or automated.
 @MainActor
 @Observable
 public final class WebViewSolver: NSObject, WKNavigationDelegate {
     public static let shared = WebViewSolver()
 
+    /// Keep this identical to the User-Agent used by ExtensionEngine's URLSession.
     public nonisolated static let defaultUserAgent =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 
@@ -26,8 +26,7 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
         super.init()
     }
 
-    /// Loads `url` in a window-attached off-screen WKWebView (so iOS does not throttle JS),
-    /// waits for Cloudflare/JS rendering, syncs cookies, and returns the rendered HTML.
+    /// Loads ordinary JavaScript-rendered pages. A verification challenge is returned untouched.
     public func fetchHTML(url: URL, waitSeconds: TimeInterval = 12, waitForSelector: String? = nil) async -> String {
         if let existing = continuation {
             existing.resume(returning: "")
@@ -35,143 +34,133 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
         }
         timeoutTask?.cancel()
         cleanupWebView()
-        self.targetSelector = waitForSelector
+        targetSelector = waitForSelector
+        pendingChallengeURL = nil
 
-        // Push existing HTTPCookieStorage cookies into WKHTTPCookieStore first
-        let cookieStore = WKWebsiteDataStore.default().httpCookieStore
-        if let sharedCookies = HTTPCookieStorage.shared.cookies(for: url) {
-            for cookie in sharedCookies {
-                await cookieStore.setCookie(cookie)
-            }
-        }
+        await pushCookiesToWebView(for: url)
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        let stealthJS = """
-        Object.defineProperty(navigator, 'webdriver', { get: () => false });
-        window.chrome = window.chrome || { runtime: {} };
-        """
-        let userScript = WKUserScript(source: stealthJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        config.userContentController.addUserScript(userScript)
-
         let webView = WKWebView(frame: CGRect(x: -4000, y: -4000, width: 390, height: 844), configuration: config)
         webView.customUserAgent = Self.defaultUserAgent
         webView.navigationDelegate = self
         webView.alpha = 0.01
         webView.isUserInteractionEnabled = false
-
-        // Attach to key window so WebKit runs JS timers and IntersectionObservers normally
         if let window = Self.keyWindow() {
             window.addSubview(webView)
         }
-        self.activeWebView = webView
+        activeWebView = webView
 
         return await withCheckedContinuation { cont in
-            self.continuation = cont
-            var req = URLRequest(url: url)
-            req.setValue(Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
-            webView.load(req)
+            continuation = cont
+            var request = URLRequest(url: url)
+            request.setValue(Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+            webView.load(request)
 
-            self.timeoutTask = Task { @MainActor [weak self] in
+            timeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(waitSeconds))
-                guard let self, let activeCont = self.continuation else { return }
+                guard let self, let activeContinuation = self.continuation else { return }
                 let html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
-                await self.syncCookies()
+                await self.syncCookies(for: webView.url ?? url)
+                if Self.isVerificationPage(html) {
+                    self.pendingChallengeURL = webView.url ?? url
+                }
                 self.continuation = nil
                 self.cleanupWebView()
-                activeCont.resume(returning: html)
+                activeContinuation.resume(returning: html)
             }
         }
     }
 
-    public func syncCookies() async {
-        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
-        for cookie in cookies {
-            HTTPCookieStorage.shared.setCookie(cookie)
+    /// Copies valid cookies for the requested host from shared Foundation storage into WebKit.
+    public func pushCookiesToWebView(for url: URL) async {
+        guard let host = url.host?.lowercased() else { return }
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let cookies = (HTTPCookieStorage.shared.cookies ?? []).filter { cookie in
+            Self.domainMatches(host: host, cookieDomain: cookie.domain)
+                && (cookie.expiresDate.map { $0 > Date() } ?? true)
         }
+        for cookie in cookies {
+            await store.setCookie(cookie)
+        }
+    }
+
+    /// Syncs cookies from WebKit to URLSession storage, preserving each cookie's domain,
+    /// path, secure flag and expiry. Stale cookies for the verified host are removed.
+    public func syncCookies(for url: URL? = nil) async {
+        let webCookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        guard let url, let host = url.host?.lowercased() else {
+            HTTPCookieStorage.shared.cookieAcceptPolicy = .always
+            for cookie in webCookies where cookie.expiresDate.map({ $0 > Date() }) ?? true {
+                HTTPCookieStorage.shared.setCookie(cookie)
+            }
+            return
+        }
+
+        let relevantCookies = webCookies.filter { cookie in
+            Self.domainMatches(host: host, cookieDomain: cookie.domain)
+                && (cookie.expiresDate.map { $0 > Date() } ?? true)
+        }
+        let identity: (HTTPCookie) -> String = { cookie in
+            "\(cookie.name.lowercased())|\(cookie.domain.lowercased())|\(cookie.path)"
+        }
+        let currentKeys = Set(relevantCookies.map(identity))
+        let storage = HTTPCookieStorage.shared
+        storage.cookieAcceptPolicy = .always
+
+        for oldCookie in (storage.cookies ?? []).filter({
+            Self.domainMatches(host: host, cookieDomain: $0.domain)
+        }) where !currentKeys.contains(identity(oldCookie)) {
+            storage.deleteCookie(oldCookie)
+        }
+        for cookie in relevantCookies {
+            storage.setCookie(cookie)
+        }
+    }
+
+    public nonisolated static func isVerificationPage(_ html: String) -> Bool {
+        let lower = html.lowercased()
+        return lower.contains("just a moment")
+            || lower.contains("cf-browser-verification")
+            || lower.contains("cf-turnstile")
+            || lower.contains("challenge-platform")
+            || lower.contains("verifying you are human")
+            || lower.contains("verify you are human")
+    }
+
+    private static func domainMatches(host: String, cookieDomain: String) -> Bool {
+        let domain = cookieDomain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        return host == domain || host.hasSuffix(".\(domain)")
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
             guard let self, self.continuation != nil else { return }
-            // Auto-dismiss simple 18+ self-attestation age-gate modals (not CAPTCHAs)
-            let gateAction = (try? await webView.evaluateJavaScript("""
-                (function() {
-                    const txt = (document.body && document.body.innerText || "").toLowerCase();
-                    if (txt.includes("are you 18 or older") || txt.includes("yes, i'm 18 or older") || txt.includes("enter your date of birth")) {
-                        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-                        const setVal = (inp, val) => {
-                            if (nativeSetter && nativeSetter.set) nativeSetter.set.call(inp, val);
-                            else inp.value = val;
-                            inp.dispatchEvent(new Event("input", { bubbles: true }));
-                            inp.dispatchEvent(new Event("change", { bubbles: true }));
-                            inp.dispatchEvent(new Event("blur", { bubbles: true }));
-                        };
-                        const inputs = Array.from(document.querySelectorAll("input"));
-                        for (const inp of inputs) {
-                            const ph = (inp.placeholder || "").toLowerCase();
-                            const name = (inp.name || "").toLowerCase();
-                            const id = (inp.id || "").toLowerCase();
-                            const hint = ph + " " + name + " " + id;
-                            if (!inp.value) {
-                                if (ph === "mm" || hint.includes("month")) setVal(inp, "01");
-                                else if (ph === "dd" || hint.includes("day")) setVal(inp, "01");
-                                else if (ph === "yyyy" || hint.includes("year")) setVal(inp, "1995");
-                            }
-                        }
-                        const btn = Array.from(document.querySelectorAll("button, a, input[type='submit']")).find(b => {
-                            const t = (b.innerText || b.value || "").toLowerCase().trim();
-                            return t.includes("yes, i'm 18") || t.includes("yes, i am 18") || t.includes("i am 18") || t.includes("i'm 18 or older");
-                        });
-                        if (btn) { btn.click(); return "clicked"; }
-                    }
-                    return "none";
-                })();
-            """) as? String) ?? "none"
-            if gateAction == "clicked" {
-                try? await Task.sleep(for: .milliseconds(1200))
-            }
             var html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
-            let lower = html.lowercased()
-            let isChallenge = lower.contains("just a moment")
-                || lower.contains("cf-browser-verification")
-                || lower.contains("challenge-platform")
 
-            if isChallenge {
-                // Give Cloudflare JS challenge time to auto-complete
-                for _ in 0..<4 {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
-                    let check = html.lowercased()
-                    if !check.contains("just a moment") && !check.contains("cf-browser-verification") {
-                        break
-                    }
-                }
-                // If still gated by interactive Turnstile/CAPTCHA, expose URL for InteractiveWebViewSheet
-                let stillGated = html.lowercased().contains("just a moment") || html.lowercased().contains("cf-turnstile")
-                if stillGated, let currentURL = webView.url {
-                    self.pendingChallengeURL = currentURL
-                }
+            if Self.isVerificationPage(html) {
+                // Leave the challenge for the user to complete in InteractiveWebViewSheet.
+                self.pendingChallengeURL = webView.url
             } else if let selector = self.targetSelector, !selector.isEmpty {
-                // Wait briefly for client-side hydration (Next.js / SPA)
                 for _ in 0..<5 {
-                    let count = (try? await webView.evaluateJavaScript("document.querySelectorAll('\(selector)').length") as? Int) ?? 0
+                    let count = (try? await webView.evaluateJavaScript(
+                        "document.querySelectorAll('\\(selector)').length"
+                    ) as? Int) ?? 0
                     if count > 0 { break }
                     try? await Task.sleep(for: .milliseconds(500))
                 }
-                html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
+                html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? html
             } else {
-                // Brief settle for async XHR/hydration
                 try? await Task.sleep(for: .milliseconds(450))
-                html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
+                html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? html
             }
 
-            await self.syncCookies()
-            if let activeCont = self.continuation {
+            await self.syncCookies(for: webView.url)
+            if let activeContinuation = self.continuation {
                 self.timeoutTask?.cancel()
                 self.continuation = nil
                 self.cleanupWebView()
-                activeCont.resume(returning: html)
+                activeContinuation.resume(returning: html)
             }
         }
     }
@@ -210,56 +199,86 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Interactive WebView sheet so the user can manually tap a Turnstile/Cloudflare check if needed.
+/// Visible verification sheet. The user completes any site challenge manually.
 public struct InteractiveWebViewSheet: View {
     @Environment(\.dismiss) private var dismiss
     public let url: URL
-    public var onDone: () -> Void
+    @State private var currentURL: URL?
+    @State private var isClosing = false
 
-    public init(url: URL, onDone: @escaping () -> Void) {
+    public init(url: URL) {
         self.url = url
-        self.onDone = onDone
+        self._currentURL = State(initialValue: url)
     }
 
     public var body: some View {
         NavigationStack {
-            InteractiveWebViewRepresentable(url: url)
+            InteractiveWebViewRepresentable(url: url, currentURL: $currentURL)
                 .navigationTitle("Verify Site")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
-                            Task {
-                                await WebViewSolver.shared.syncCookies()
-                                WebViewSolver.shared.pendingChallengeURL = nil
-                                onDone()
-                                dismiss()
-                            }
+                            closeAndSync()
                         }
+                        .disabled(isClosing)
                     }
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button("Close") { closeAndSync() }
+                            .disabled(isClosing)
                     }
                 }
+        }
+        .interactiveDismissDisabled()
+    }
+
+    private func closeAndSync() {
+        guard !isClosing else { return }
+        isClosing = true
+        Task {
+            await WebViewSolver.shared.syncCookies(for: currentURL ?? url)
+            WebViewSolver.shared.pendingChallengeURL = nil
+            dismiss()
         }
     }
 }
 
 private struct InteractiveWebViewRepresentable: UIViewRepresentable {
     let url: URL
+    @Binding var currentURL: URL?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(currentURL: $currentURL)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        let stealthJS = "Object.defineProperty(navigator, 'webdriver', { get: () => false });"
-        config.userContentController.addUserScript(
-            WKUserScript(source: stealthJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        )
-        let wv = WKWebView(frame: .zero, configuration: config)
-        wv.customUserAgent = WebViewSolver.defaultUserAgent
-        wv.load(URLRequest(url: url))
-        return wv
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.customUserAgent = WebViewSolver.defaultUserAgent
+        webView.navigationDelegate = context.coordinator
+
+        Task { @MainActor in
+            await WebViewSolver.shared.pushCookiesToWebView(for: url)
+            var request = URLRequest(url: url)
+            request.setValue(WebViewSolver.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+            webView.load(request)
+        }
+        return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        private var currentURL: Binding<URL?>
+
+        init(currentURL: Binding<URL?>) {
+            self.currentURL = currentURL
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            currentURL.wrappedValue = webView.url
+        }
+    }
 }

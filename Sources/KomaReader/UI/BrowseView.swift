@@ -497,6 +497,8 @@ public struct SourceFeedView: View {
     public let baseURL: String
     public let initialFilter: FilterSelection?
 
+    @Environment(LibraryStore.self) private var store
+
     public init(sourceId: String, sourceName: String, baseURL: String, initialFilter: FilterSelection? = nil) {
         self.sourceId = sourceId
         self.sourceName = sourceName
@@ -504,6 +506,7 @@ public struct SourceFeedView: View {
         self.initialFilter = initialFilter
         if let initialFilter, !initialFilter.isDefault {
             self._filterSelection = State(initialValue: initialFilter)
+            self._appliedFilterSelection = State(initialValue: initialFilter)
             self._feedMode = State(initialValue: .filtered)
         }
     }
@@ -516,46 +519,75 @@ public struct SourceFeedView: View {
     @State private var currentPage = 1
     @State private var hasMorePages = true
     @State private var errorMessage: String?
-    
-    @StateObject private var feedState = FeedState()
-    @StateObject private var scrollPositionTracker = ScrollPositionTracker()
-    @StateObject private var feedCache = FeedCache()
     @State private var scrollID: String?
 
-    @State private var filterSchema = ExtensionFilterSchema()
+    @StateObject private var feedCache = FeedCache()
+
+    @State private var baseFilterSchema = ExtensionFilterSchema()
+    @State private var hasLoadedFilterSchema = false
+    @State private var requestedTagDirectory = false
     @State private var filterSelection = FilterSelection()
+    @State private var appliedFilterSelection = FilterSelection()
     @State private var showFilterSheet = false
     @State private var showWebViewSheet = false
-    @State private var showTagPicker = false
-    
-    private enum FeedMode: String, CaseIterable {
+    @State private var reloadGeneration = 0
+
+    private enum FeedMode: String, CaseIterable, Hashable {
         case popular = "Popular"
         case latest = "Latest"
         case filtered = "Filtered"
     }
 
+    private struct FeedLoadID: Equatable {
+        let mode: FeedMode
+        let searchText: String
+        let filters: FilterSelection
+        let generation: Int
+    }
+
     private let columns = [
         GridItem(.adaptive(minimum: 110, maximum: 150), spacing: 14)
     ]
-    
-    private func makeCacheKey() -> String {
-        let filterHash = filterSelection.hashValue
-        return FeedCache.makeKey(sourceId: sourceId, feedMode: feedMode.rawValue, searchText: searchText, filterHash: filterHash)
+
+    private var filterSchema: ExtensionFilterSchema {
+        store.mergedSchema(baseFilterSchema, sourceId: sourceId)
+    }
+
+    private var feedLoadID: FeedLoadID {
+        FeedLoadID(
+            mode: feedMode,
+            searchText: searchText,
+            filters: appliedFilterSelection,
+            generation: reloadGeneration
+        )
+    }
+
+    private func makeCacheKey(for request: FeedLoadID) -> String {
+        let filterFingerprint = (try? JSONEncoder().encode(request.filters).base64EncodedString())
+            ?? String(request.filters.hashValue)
+        return FeedCache.makeKey(
+            sourceId: sourceId,
+            feedMode: request.mode.rawValue,
+            searchText: request.searchText,
+            filterHash: request.filters.hashValue
+        ) + "|generation:\(request.generation)|filters:\(filterFingerprint)"
     }
 
     private var activeFilterCount: Int {
-        filterSelection.genres.count
-        + filterSelection.excludedGenres.count
-        + filterSelection.themes.count
-        + filterSelection.excludedThemes.count
-        + filterSelection.includedTags.count
-        + filterSelection.excludedTags.count
-        + (filterSelection.types == ["All"] ? 0 : filterSelection.types.count)
-        + (filterSelection.status == "Any" ? 0 : 1)
-        + (filterSelection.artist.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
-        + (filterSelection.group.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
-        + (filterSelection.minPages > 0 ? 1 : 0)
-        + (filterSelection.minChapters > 0 ? 1 : 0)
+        let included = Set((filterSelection.genres + filterSelection.themes + filterSelection.includedTags)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty })
+        let excluded = Set((filterSelection.excludedGenres + filterSelection.excludedThemes + filterSelection.excludedTags)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty })
+        return included.count
+            + excluded.count
+            + (filterSelection.types == ["All"] ? 0 : filterSelection.types.count)
+            + (filterSelection.status == "Any" ? 0 : 1)
+            + (filterSelection.artist.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
+            + (filterSelection.group.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
+            + (filterSelection.minPages > 0 ? 1 : 0)
+            + (filterSelection.minChapters > 0 ? 1 : 0)
     }
 
     public var body: some View {
@@ -590,13 +622,7 @@ public struct SourceFeedView: View {
 
                     if activeFilterCount > 0 {
                         Button("Clear") {
-                            filterSelection = FilterSelection()
-                            feedMode = .popular
-                            currentPage = 1
-                            hasMorePages = true
-                            feedCache.reset()
-                            feedState.reset()
-                            Task { await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                            clearFilters()
                         }
                         .font(.subheadline)
                         .foregroundStyle(.red)
@@ -614,11 +640,11 @@ public struct SourceFeedView: View {
                 ContentUnavailableView {
                     Label("Source Error", systemImage: "exclamationmark.triangle")
                 } description: {
-                    Text("\(errorMessage)\n\nFix: Tap \"Verify in WebView\" if Cloudflare blocked the request, or retry.")
+                    Text("\(errorMessage)\n\nFix: Tap \"Verify in WebView\" if the site requires a manual check, then retry.")
                 } actions: {
                     HStack(spacing: 12) {
                         Button("Retry") {
-                            Task { await loadManga(isSearch: !searchText.isEmpty) }
+                            reloadGeneration += 1
                         }
                         .buttonStyle(.borderedProminent)
 
@@ -646,13 +672,7 @@ public struct SourceFeedView: View {
 
                         if !filterSelection.isDefault {
                             Button("Clear Filters") {
-                                filterSelection = FilterSelection()
-                                feedMode = .popular
-                                currentPage = 1
-                                hasMorePages = true
-                                feedCache.reset()
-                                feedState.reset()
-                                Task { await loadManga(isSearch: false) }
+                                clearFilters()
                             }
                             .buttonStyle(.bordered)
                         }
@@ -671,18 +691,18 @@ public struct SourceFeedView: View {
                                     Task { await loadNextPage() }
                                 }
                             }
-                            .id(manga.id)  // Add id for scroll position tracking
+                            .id(manga.id)
                         }
                     }
-                    .padding()
                     .scrollTargetLayout()
+                    .padding()
 
                     if isLoadingMore {
                         ProgressView("Loading more...")
                             .padding(.bottom, 20)
                     }
                 }
-                .scrollPosition(id: $scrollID)
+                .scrollPosition(id: $scrollID, anchor: .top)
             }
         }
         .navigationTitle(sourceName)
@@ -718,123 +738,121 @@ public struct SourceFeedView: View {
             }
         }
         .searchable(text: $searchText, prompt: "Search \(sourceName)")
-        .onSubmit(of: .search) {
-            feedState.reset()
-            Task { await loadManga(isSearch: true) }
+        .task(id: feedLoadID) {
+            await runFeedLoad(for: feedLoadID)
         }
-        .task(id: feedState.feedKey) {
-            // Check if we have cached results before loading
-            let key = makeCacheKey()
-            if feedCache.hasCachedResults(for: key) {
-                if results.isEmpty {
-                    results = feedCache.results
-                    currentPage = feedCache.currentPage
-                    hasMorePages = feedCache.hasMorePages
-                }
-                feedState.load(key: key, page: currentPage)
-                let (mangaId, _) = feedCache.savedScrollPosition
-                if let mangaId {
-                    scrollID = nil
-                    DispatchQueue.main.async {
-                        scrollID = mangaId
-                    }
-                }
-                return
-            }
-            let baseSchema = await ExtensionEngine.shared.getFilterSchema(sourceId: sourceId)
-            filterSchema = await MainActor.run { LibraryStore.shared.mergedSchema(baseSchema, sourceId: sourceId) }
-            await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            feedState.load(key: key, page: currentPage)
-            Task {
-                _ = await ExtensionEngine.shared.fetchTagDirectory(sourceId: sourceId, page: 1)
-                let refreshed = await MainActor.run { LibraryStore.shared.mergedSchema(baseSchema, sourceId: sourceId) }
-                await MainActor.run { filterSchema = refreshed }
-            }
-        }
-        .onAppear {
-            // When returning from MangaDetailView, check if we need to restore state
-            // Also clear error state if we have cached results
-            let key = makeCacheKey()
-            if !feedCache.hasCachedResults(for: key) && errorMessage != nil {
-                errorMessage = nil
+        .onChange(of: feedMode) { _, newMode in
+            if newMode == .filtered && appliedFilterSelection.isDefault {
+                showFilterSheet = true
             }
         }
         .onDisappear {
             feedCache.restoreScrollPosition(lastMangaId: scrollID, offset: 0)
-        }
-        .onChange(of: feedMode) { _, newMode in
-            // Opening Filtered with no active filters opens the Advanced Search sheet directly
-            if newMode == .filtered && activeFilterCount == 0 {
-                showFilterSheet = true
-                return
-            }
-            feedState.reset()
-            Task { await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-        }
-        .onChange(of: searchText) { _, _ in
-            // Reset when search changes
-            feedState.reset()
-        }
-        .onChange(of: filterSelection.hashValue) { _, _ in
-            // Reset cache & pagination immediately when any filter is added, removed, or cleared
-            currentPage = 1
-            hasMorePages = true
-            feedCache.reset()
-            feedState.reset()
-            if filterSelection.isDefault && feedMode == .filtered {
-                feedMode = .popular
-            }
-            Task { await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
         }
         .sheet(isPresented: $showFilterSheet) {
             EnhancedFilterSheetView(
                 schema: filterSchema,
                 selection: $filterSelection,
                 onApply: {
+                    appliedFilterSelection = filterSelection
                     feedMode = .filtered
-                    feedState.reset()
-                    Task { await loadManga(isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+                    reloadGeneration += 1
                 },
                 sourceId: sourceId
             )
         }
-        .sheet(isPresented: $showWebViewSheet) {
+        .sheet(isPresented: $showWebViewSheet, onDismiss: {
+            feedCache.reset()
+            reloadGeneration += 1
+        }) {
             if let url = URL(string: baseURL) {
-                InteractiveWebViewSheet(url: url) {
-                    feedState.reset()
-                    Task { await loadManga(isSearch: !searchText.isEmpty) }
-                }
+                InteractiveWebViewSheet(url: url)
             }
         }
     }
 
-    private func loadManga(isSearch: Bool) async {
-        isLoading = true
+    @MainActor
+    private func runFeedLoad(for request: FeedLoadID) async {
+        if !hasLoadedFilterSchema {
+            let schema = await ExtensionEngine.shared.getFilterSchema(sourceId: sourceId)
+            guard !Task.isCancelled else { return }
+            baseFilterSchema = schema
+            hasLoadedFilterSchema = true
+        }
+
+        if !requestedTagDirectory {
+            requestedTagDirectory = true
+            Task {
+                _ = await ExtensionEngine.shared.fetchTagDirectory(sourceId: sourceId, page: 1)
+            }
+        }
+
+        if request.mode == .filtered && request.filters.isDefault {
+            showFilterSheet = true
+            return
+        }
+
+        if !request.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+        }
+
+        let key = makeCacheKey(for: request)
         errorMessage = nil
+        if feedCache.hasCachedResults(for: key) {
+            results = feedCache.results
+            currentPage = feedCache.currentPage
+            hasMorePages = feedCache.hasMorePages
+            let (mangaId, _) = feedCache.savedScrollPosition
+            if let mangaId {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                scrollID = mangaId
+            }
+            isLoading = false
+            return
+        }
+
+        isLoading = true
+        isLoadingMore = false
         currentPage = 1
         hasMorePages = true
         do {
-            let fetched = try await fetchPage(1, isSearch: isSearch)
+            let fetched = try await fetchPage(1, request: request)
+            guard !Task.isCancelled else { return }
             results = fetched
             hasMorePages = !fetched.isEmpty
-            feedCache.load(key: makeCacheKey(), results: fetched, page: 1, hasMore: hasMorePages)
+            currentPage = 1
+            feedCache.load(key: key, results: fetched, page: 1, hasMore: hasMorePages)
+            scrollID = nil
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
         isLoading = false
     }
-    
-    /// Load existing feed when returning from MangaDetailView (preserves scroll position)
-    private func loadExistingFeedIfNeeded() async {
-        // No longer needed - scroll position is preserved via feedState
+
+    private func clearFilters() {
+        filterSelection = FilterSelection()
+        appliedFilterSelection = FilterSelection()
+        feedMode = .popular
+        feedCache.reset()
+        reloadGeneration += 1
     }
 
+    @MainActor
     private func loadNextPage() async {
         guard !isLoadingMore, hasMorePages else { return }
+        let request = feedLoadID
         isLoadingMore = true
         let nextPage = currentPage + 1
         do {
-            let fetched = try await fetchPage(nextPage, isSearch: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            let fetched = try await fetchPage(nextPage, request: request)
+            guard request == feedLoadID else { return }
             let existingIds = Set(results.map(\.compositeKey))
             let newItems = fetched.filter { !existingIds.contains($0.compositeKey) }
             if newItems.isEmpty {
@@ -842,7 +860,7 @@ public struct SourceFeedView: View {
             } else {
                 results.append(contentsOf: newItems)
                 currentPage = nextPage
-                feedCache.load(key: makeCacheKey(), results: results, page: currentPage, hasMore: hasMorePages)
+                feedCache.load(key: makeCacheKey(for: request), results: results, page: currentPage, hasMore: hasMorePages)
             }
         } catch {
             hasMorePages = false
@@ -850,22 +868,23 @@ public struct SourceFeedView: View {
         isLoadingMore = false
     }
 
-    private func fetchPage(_ page: Int, isSearch: Bool) async throws -> [Manga] {
-        if isSearch && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    private func fetchPage(_ page: Int, request: FeedLoadID) async throws -> [Manga] {
+        let isSearch = !request.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if isSearch {
             return try await ExtensionEngine.shared.search(
                 sourceId: sourceId,
-                query: searchText,
+                query: request.searchText,
                 page: page,
-                filters: filterSelection
+                filters: request.filters
             )
         }
-        switch feedMode {
+        switch request.mode {
         case .popular:
             return try await ExtensionEngine.shared.getPopular(sourceId: sourceId, page: page)
         case .latest:
             return try await ExtensionEngine.shared.getLatest(sourceId: sourceId, page: page)
         case .filtered:
-            return try await ExtensionEngine.shared.getFiltered(sourceId: sourceId, filters: filterSelection, page: page)
+            return try await ExtensionEngine.shared.getFiltered(sourceId: sourceId, filters: request.filters, page: page)
         }
     }
 }

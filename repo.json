@@ -294,7 +294,7 @@
     {
       "id": "org.nhentai.en",
       "name": "NHentai",
-      "version": "1.4.3",
+      "version": "1.4.4",
       "language": "en",
       "baseURL": "https://nhentai.net",
       "scriptURL": "https://raw.githubusercontent.com/abhinav-code-all/KomaJS-Repo/main/extensions/nhentai.js",

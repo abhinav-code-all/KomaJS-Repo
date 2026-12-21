@@ -137,7 +137,7 @@ public struct MangaDetailView: View {
                                         sourceId: manga.sourceId,
                                         sourceName: sourceDisplayName,
                                         baseURL: baseURL,
-                                        initialFilter: FilterSelection(genres: [tag], tags: tag)
+                                        initialFilter: FilterSelection(tags: tag)
                                     )
                                 } label: {
                                     Text(tag)
@@ -243,16 +243,14 @@ public struct MangaDetailView: View {
                 Task { await loadDetails() }
             }
         }
-        .sheet(isPresented: $showWebViewSheet) {
+        .sheet(isPresented: $showWebViewSheet, onDismiss: {
+            Task { await loadDetails() }
+        }) {
             if let url = URL(string: manga.id), url.scheme?.hasPrefix("http") == true {
-                InteractiveWebViewSheet(url: url) {
-                    Task { await loadDetails() }
-                }
+                InteractiveWebViewSheet(url: url)
             } else if let base = store.sources.first(where: { $0.id == manga.sourceId })?.baseURL,
                       let url = URL(string: base) {
-                InteractiveWebViewSheet(url: url) {
-                    Task { await loadDetails() }
-                }
+                InteractiveWebViewSheet(url: url)
             }
         }
         .task {

@@ -201,7 +201,8 @@
         if (f.minPages && f.minPages > 0) {
             parts.push(`pages:>=${f.minPages}`);
         }
-        return parts.length > 0 ? parts.join(" ") : "*";
+        const uniqueParts = Array.from(new Set(parts));
+        return uniqueParts.length > 0 ? uniqueParts.join(" ") : "*";
     }
 
     function mapSort(filters) {
@@ -218,16 +219,22 @@
         return JSON.stringify(list.map(g => {
             let thumb = null;
             if (g.thumbnail) {
-                thumb = g.thumbnail.startsWith("http") ? g.thumbnail : `https://t.nhentai.net/${g.thumbnail}`;
+                thumb = g.thumbnail.startsWith("http") ? g.thumbnail : `https://t.nhentai.net/${String(g.thumbnail).replace(/^\/+/, "")}`;
             } else if (g.media_id) {
                 thumb = `https://t.nhentai.net/galleries/${g.media_id}/thumb.jpg`;
             }
             const title = (g.english_title || g.japanese_title || `Gallery #${g.id}`).trim();
+            const tags = Array.isArray(g.tags) ? Array.from(new Set(g.tags.map(tag => {
+                const name = typeof tag === "string" ? tag : (tag && tag.name) || "";
+                return String(name).replace(/\s*\(\s*[\d,.]+\s*[kKmM]?\s*\)\s*$/, "").trim();
+            }).filter(Boolean))) : [];
             return {
                 id: String(g.id),
                 title: title,
                 coverURL: thumb,
-                status: g.num_pages ? `${g.num_pages}p` : "completed"
+                status: g.num_pages ? `${g.num_pages}p` : "completed",
+                tags: tags,
+                genres: tags
             };
         }));
     }
@@ -267,11 +274,17 @@
     }
 
     function getCDNBase() {
-        const cdn = safeJSON(httpGet(`${API}/cdn`, null), {});
-        const imgs = cdn.image_servers || cdn.images || [];
-        if (Array.isArray(imgs) && imgs.length > 0 && typeof imgs[0] === "string") {
-            return imgs[0].replace(/\/+$/, "");
+        const meta = safeJSON(httpGetWithMeta(`${API}/cdn`, null), {});
+        if (meta.statusCode >= 200 && meta.statusCode < 300) {
+            const cdn = safeJSON(meta.body || "", {});
+            const imgs = cdn.image_servers || cdn.images || [];
+            if (Array.isArray(imgs)) {
+                const validServer = imgs.find(server => typeof server === "string"
+                    && /^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/?$/i.test(server.trim()));
+                if (validServer) return validServer.trim().replace(/\/+$/, "");
+            }
         }
+        // Keep a stable fallback for temporary config endpoint failures.
         return "https://i.nhentai.net";
     }
 
@@ -358,6 +371,7 @@
         // Fallback: scrape gallery page thumbnails via WebView
         const html = webViewGet(`${BASE}/g/${gid}/`);
         const imgs = JSON.parse(htmlSelect(html, "div.thumb-container img, a.gallerythumb img") || "[]");
+        const imageServerHost = getCDNBase().replace(/^https?:\/\//i, "");
         const pages = [];
         let idx = 0;
         for (const img of imgs) {
@@ -365,7 +379,7 @@
             if (!raw || raw.startsWith("data:")) continue;
             const full = raw
                 .replace(/^\/\//, "https://")
-                .replace(/\/\/t(\d*)\.nhentai\.net\//i, "//i$1.nhentai.net/")
+                .replace(/\/\/t\d*\.nhentai\.net\//i, `//${imageServerHost}/`)
                 .replace(/t\.(jpg|png|webp|jpeg)$/i, ".$1");
             pages.push({ index: idx++, imageURL: full, headers: { "Referer": BASE + "/" } });
         }

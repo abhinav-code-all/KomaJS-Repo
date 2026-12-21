@@ -406,6 +406,10 @@ public final class FeedCache: ObservableObject {
     }
     
     public func load(key: String, results: [Manga], page: Int, hasMore: Bool) {
+        if self.key != key {
+            lastScrollOffset = 0
+            lastMangaId = nil
+        }
         self.key = key
         self.results = results
         self.currentPage = page
