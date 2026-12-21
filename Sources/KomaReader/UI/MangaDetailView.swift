@@ -655,6 +655,27 @@ public struct MangaDetailView: View {
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static let cachedISOFrac: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let cachedISOStd: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static let cachedDateFormats: [DateFormatter] = {
+        ["yyyy-MM-dd", "MMM dd, yyyy", "MMM d, yyyy", "MMMM d, yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "MMM-dd-yy", "MMM-dd-yyyy"].map { fmt in
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = fmt
+            return df
+        }
+    }()
+
     private static func relativeDateLabel(from raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -664,18 +685,9 @@ public struct MangaDetailView: View {
             return trimmed
         }
 
-        let isoWithFrac = ISO8601DateFormatter()
-        isoWithFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let isoStd = ISO8601DateFormatter()
-        isoStd.formatOptions = [.withInternetDateTime]
-
-        var parsedDate: Date? = isoWithFrac.date(from: trimmed) ?? isoStd.date(from: trimmed)
+        var parsedDate: Date? = cachedISOFrac.date(from: trimmed) ?? cachedISOStd.date(from: trimmed)
         if parsedDate == nil {
-            let formats = ["yyyy-MM-dd", "MMM dd, yyyy", "MMM d, yyyy", "MMMM d, yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "MMM-dd-yy", "MMM-dd-yyyy"]
-            let df = DateFormatter()
-            df.locale = Locale(identifier: "en_US_POSIX")
-            for fmt in formats {
-                df.dateFormat = fmt
+            for df in cachedDateFormats {
                 if let d = df.date(from: trimmed) {
                     parsedDate = d
                     break
@@ -771,22 +783,27 @@ public struct MangaDetailView: View {
             return
         }
         do {
-            async let detailTask = ExtensionEngine.shared.getMangaDetails(sourceId: manga.sourceId, mangaId: manga.id)
+            async let detailTask: Manga? = try? ExtensionEngine.shared.getMangaDetails(sourceId: manga.sourceId, mangaId: manga.id)
             async let chaptersTask = ExtensionEngine.shared.getChapters(sourceId: manga.sourceId, mangaId: manga.id)
-            var (detailed, chs) = try await (detailTask, chaptersTask)
-            if (detailed.coverURL ?? "").isEmpty {
-                detailed.coverURL = self.manga.coverURL
-            } else if store.autoUpdateCovers,
-                      let newCover = detailed.coverURL,
-                      newCover != self.manga.coverURL {
-                store.updateCoverURL(for: self.manga, newCoverURL: newCover)
+            let maybeDetailed = await detailTask
+            let chs = try await chaptersTask
+            if var detailed = maybeDetailed {
+                if (detailed.coverURL ?? "").isEmpty {
+                    detailed.coverURL = self.manga.coverURL
+                } else if store.autoUpdateCovers,
+                          let newCover = detailed.coverURL,
+                          newCover != self.manga.coverURL {
+                    store.updateCoverURL(for: self.manga, newCoverURL: newCover)
+                }
+                if detailed.title.isEmpty || detailed.title == "Manga" || detailed.title == "Series" {
+                    detailed.title = self.manga.title
+                }
+                self.manga = detailed
+                store.updateUnreadCount(for: detailed, chapters: chs)
+            } else {
+                store.updateUnreadCount(for: self.manga, chapters: chs)
             }
-            if detailed.title.isEmpty || detailed.title == "Manga" || detailed.title == "Series" {
-                detailed.title = self.manga.title
-            }
-            self.manga = detailed
             self.chapters = chs
-            store.updateUnreadCount(for: detailed, chapters: chs)
         } catch {
             self.errorMessage = error.localizedDescription
         }

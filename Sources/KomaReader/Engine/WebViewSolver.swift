@@ -21,20 +21,34 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
     private var continuation: CheckedContinuation<String, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var targetSelector: String?
+    private var activeWaitSeconds: TimeInterval = 12
+    private var isFetching = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     private override init() {
         super.init()
     }
 
-    /// Loads ordinary JavaScript-rendered pages. A verification challenge is returned untouched.
+    /// Loads ordinary JavaScript-rendered pages. Serialized FIFO so concurrent callers (e.g. Global Search) never clobber each other.
     public func fetchHTML(url: URL, waitSeconds: TimeInterval = 12, waitForSelector: String? = nil) async -> String {
-        if let existing = continuation {
-            existing.resume(returning: "")
-            continuation = nil
+        if isFetching {
+            await withCheckedContinuation { (waitCont: CheckedContinuation<Void, Never>) in
+                waiters.append(waitCont)
+            }
         }
+        isFetching = true
+        defer {
+            isFetching = false
+            if !waiters.isEmpty {
+                let next = waiters.removeFirst()
+                next.resume()
+            }
+        }
+
         timeoutTask?.cancel()
         cleanupWebView()
         targetSelector = waitForSelector
+        activeWaitSeconds = waitSeconds
         pendingChallengeURL = nil
 
         await pushCookiesToWebView(for: url)
@@ -119,11 +133,12 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
     }
 
     public nonisolated static func isVerificationPage(_ html: String) -> Bool {
+        // Real Cloudflare/Turnstile challenge pages are small; normal 200 pages often include /cdn-cgi/challenge-platform/scripts/jsd/main.js
+        guard html.utf8.count < 120_000 else { return false }
         let lower = html.lowercased()
-        return lower.contains("just a moment")
+        return lower.contains("<title>just a moment")
             || lower.contains("cf-browser-verification")
             || lower.contains("cf-turnstile")
-            || lower.contains("challenge-platform")
             || lower.contains("verifying you are human")
             || lower.contains("verify you are human")
     }
@@ -142,12 +157,14 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
                 // Leave the challenge for the user to complete in InteractiveWebViewSheet.
                 self.pendingChallengeURL = webView.url
             } else if let selector = self.targetSelector, !selector.isEmpty {
-                for _ in 0..<5 {
+                let encodedSelector = (try? String(data: JSONEncoder().encode(selector), encoding: .utf8)) ?? "\"\""
+                let deadline = Date().addingTimeInterval(min(self.activeWaitSeconds, 10))
+                while Date() < deadline {
                     let count = (try? await webView.evaluateJavaScript(
-                        "document.querySelectorAll('\\(selector)').length"
+                        "document.querySelectorAll(\(encodedSelector)).length"
                     ) as? Int) ?? 0
                     if count > 0 { break }
-                    try? await Task.sleep(for: .milliseconds(500))
+                    try? await Task.sleep(for: .milliseconds(400))
                 }
                 html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? html
             } else {

@@ -641,7 +641,7 @@ public enum BuiltInExtensions {
         let links = JSON.parse(htmlSelect(html, "a[href*='/chapter/'], a[href*='/chapter-'], li a[href*='chapter']") || "[]");
         // Asura hydrates the full chapter list client-side; SSR often includes only First + Latest preview links
         if (links.length <= 5) {
-            const wvHtml = webViewGet(url);
+            const wvHtml = webViewGet(url, 10, "a[href*='/chapter/']");
             const wvLinks = JSON.parse(htmlSelect(wvHtml, "a[href*='/chapter/'], a[href*='/chapter-'], li a[href*='chapter']") || "[]");
             if (wvLinks.length > links.length) {
                 html = wvHtml;
@@ -2065,7 +2065,7 @@ public enum BuiltInExtensions {
     }
 
     function parseListing(url) {
-        const html = webViewGet(url, 10);
+        const html = webViewGet(url, 10, "div.gallery-content > div");
         if (!html) return "[]";
         const cards = safeJSON(htmlSelect(html, "div.gallery-content > div"), []);
         const items = [];

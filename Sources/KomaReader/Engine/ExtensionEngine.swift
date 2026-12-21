@@ -93,10 +93,12 @@ public actor ExtensionEngine {
         }
         let state = ContextState(context: ctx)
 
-        ctx.exceptionHandler = { _, exception in
-            if let message = exception?.toString() {
-                print("[KomaJS:\(source.id)] Exception: \(message)")
-            }
+        ctx.exceptionHandler = { [weak state] context, exception in
+            let msg = exception?.toString() ?? "Unknown JS error"
+            let line = exception?.objectForKeyedSubscript("line")?.toString() ?? "?"
+            context?.exception = exception
+            state?.lastError = "JS error: \(msg) (line \(line))"
+            print("[KomaJS:\(source.id)] Exception: \(msg) @ line \(line)")
         }
 
         injectBridges(into: state, sourceId: source.id)

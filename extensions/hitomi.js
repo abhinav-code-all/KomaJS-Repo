@@ -175,7 +175,7 @@
     }
 
     function parseListing(url) {
-        const html = webViewGet(url, 10);
+        const html = webViewGet(url, 10, "div.gallery-content > div");
         if (!html) return "[]";
         const cards = safeJSON(htmlSelect(html, "div.gallery-content > div"), []);
         const items = [];

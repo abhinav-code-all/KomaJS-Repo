@@ -56,9 +56,13 @@ public final class PageImageCache {
         }
 
         let diskFile = diskURL(for: cacheKey)
-        if let data = try? Data(contentsOf: diskFile), let img = UIImage(data: data) {
-            memoryCache.setObject(img, forKey: cacheKey as NSString, cost: data.count)
-            return img
+        if let decoded = await Task.detached(priority: .utility, operation: { () -> UIImage? in
+            guard let data = try? Data(contentsOf: diskFile) else { return nil }
+            return UIImage(data: data)
+        }).value {
+            let cost = Self.decodedCost(of: decoded)
+            memoryCache.setObject(decoded, forKey: cacheKey as NSString, cost: cost)
+            return decoded
         }
 
         if let existing = inFlight[cacheKey] {
@@ -119,7 +123,7 @@ public final class PageImageCache {
                 }
             }
             guard let data = fetchedData, let img = UIImage(data: data) else { return nil }
-            memoryCache.setObject(img, forKey: cacheKey as NSString, cost: data.count)
+            memoryCache.setObject(img, forKey: cacheKey as NSString, cost: Self.decodedCost(of: img))
             let diskURL = diskFile
             diskQueue.async {
                 try? data.write(to: diskURL, options: .atomic)
@@ -163,6 +167,13 @@ public final class PageImageCache {
         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
     }
 
+    private static func decodedCost(of image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return cg.bytesPerRow * cg.height
+        }
+        return Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+    }
+
     private func diskURL(for key: String) -> URL {
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         return diskDir.appendingPathComponent(digest)
@@ -200,7 +211,14 @@ public final class PageImageCache {
             return ["Referer": "https://weebcentral.com/", "Origin": "https://weebcentral.com"]
         case "org.mangadex.en":
             return ["Referer": "https://mangadex.org/"]
+        case "org.hitomi.en":
+            return ["Referer": "https://hitomi.la/", "Origin": "https://hitomi.la"]
         default:
+            if let base = LibraryStore.shared.sources.first(where: { $0.id == sourceId })?.baseURL,
+               let baseURL = URL(string: base),
+               let scheme = baseURL.scheme, let host = baseURL.host {
+                return ["Referer": "\(scheme)://\(host)/", "Origin": "\(scheme)://\(host)"]
+            }
             if let scheme = imageURL.scheme, let host = imageURL.host {
                 return ["Referer": "\(scheme)://\(host)/"]
             }

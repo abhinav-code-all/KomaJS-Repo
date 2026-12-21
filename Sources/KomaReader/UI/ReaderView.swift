@@ -423,6 +423,9 @@ private struct ReaderPageImage: View {
     let targetWidth: CGFloat
 
     @State private var loadedImage: UIImage?
+    @State private var isLoading = true
+    @State private var loadFailed = false
+    @State private var retryToken = 0
 
     var body: some View {
         Group {
@@ -437,6 +440,29 @@ private struct ReaderPageImage: View {
                         .aspectRatio(contentMode: .fit)
                         .frame(width: targetWidth, height: targetWidth * ratio)
                 }
+            } else if loadFailed {
+                VStack(spacing: 10) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text("Page \(page.index + 1) failed to load")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                    if let host = URL(string: page.imageURL)?.host {
+                        Text(host)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Retry") {
+                        retryToken += 1
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .frame(width: zoomEnabled ? nil : targetWidth, height: 320)
+                .frame(maxWidth: .infinity)
+                .background(.black)
             } else {
                 Rectangle()
                     .fill(.black)
@@ -445,8 +471,13 @@ private struct ReaderPageImage: View {
                     .overlay(ProgressView().tint(.white))
             }
         }
-        .task(id: page.id) {
-            loadedImage = await PageImageCache.shared.image(for: page, chapter: chapter)
+        .task(id: "\(page.id)-\(retryToken)") {
+            isLoading = true
+            loadFailed = false
+            let img = await PageImageCache.shared.image(for: page, chapter: chapter)
+            loadedImage = img
+            loadFailed = (img == nil)
+            isLoading = false
         }
     }
 }
