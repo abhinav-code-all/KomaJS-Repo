@@ -8,6 +8,7 @@ public enum ExtensionError: LocalizedError {
     case jsException(String)
     case invalidResponse(String)
     case networkFailure(String)
+    case timeout(String)
 
     public var errorDescription: String? {
         switch self {
@@ -21,6 +22,8 @@ public enum ExtensionError: LocalizedError {
             return "Invalid extension output: \(msg)"
         case .networkFailure(let msg):
             return msg
+        case .timeout(let msg):
+            return "Extension timed out: \(msg)"
         }
     }
 }
@@ -32,11 +35,48 @@ public enum RepoInstallOutcome: Sendable {
 
 private final class ContextState: @unchecked Sendable {
     let context: JSContext
+    /// Serializes access to the non-thread-safe JSContext.
+    let executionQueue: DispatchQueue
+    /// Guards only short-lived shared fields such as `lastError`; never held across blocking I/O.
     let lock = NSLock()
     var lastError: String?
 
-    init(context: JSContext) {
+    init(context: JSContext, sourceId: String) {
         self.context = context
+        self.executionQueue = DispatchQueue(label: "com.komareader.jscontext.\(sourceId)")
+    }
+
+    func setLastError(_ message: String?) {
+        lock.lock()
+        lastError = message
+        lock.unlock()
+    }
+
+    func currentLastError() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastError
+    }
+}
+
+private final class ResumeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var resumed = false
+    private let continuation: CheckedContinuation<String, any Error>
+
+    init(_ continuation: CheckedContinuation<String, any Error>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ result: Result<String, any Error>) {
+        lock.lock()
+        if resumed {
+            lock.unlock()
+            return
+        }
+        resumed = true
+        lock.unlock()
+        continuation.resume(with: result)
     }
 }
 
@@ -57,6 +97,15 @@ private enum JSArgument: Sendable {
 /// AND routes `suwayomi::*` sources to `SuwayomiClient`.
 public actor ExtensionEngine {
     public static let shared = ExtensionEngine()
+
+    /// Extension IDs become script filenames and storage prefixes, so keep them path-safe.
+    public static func isValidSourceId(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 128, !id.contains("..") else { return false }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-@")
+        guard let first = id.unicodeScalars.first else { return false }
+        guard first.value < 0x80, CharacterSet.alphanumerics.contains(first) else { return false }
+        return id.unicodeScalars.allSatisfy { allowed.contains($0) }
+    }
 
     private var states: [String: ContextState] = [:]
     private let session: URLSession
@@ -88,16 +137,19 @@ public actor ExtensionEngine {
     }
 
     public func register(source: ExtensionSource) throws {
+        guard Self.isValidSourceId(source.id) else {
+            throw ExtensionError.invalidScript("Invalid extension id '\(source.id)'")
+        }
         guard let ctx = JSContext() else {
             throw ExtensionError.invalidScript("Unable to allocate JSContext")
         }
-        let state = ContextState(context: ctx)
+        let state = ContextState(context: ctx, sourceId: source.id)
 
         ctx.exceptionHandler = { [weak state] context, exception in
             let msg = exception?.toString() ?? "Unknown JS error"
             let line = exception?.objectForKeyedSubscript("line")?.toString() ?? "?"
             context?.exception = exception
-            state?.lastError = "JS error: \(msg) (line \(line))"
+            state?.setLastError("JS error: \(msg) (line \(line))")
             print("[KomaJS:\(source.id)] Exception: \(msg) @ line \(line)")
         }
 
@@ -226,6 +278,53 @@ public actor ExtensionEngine {
             return await fuzzyMatchSuggestions(sourceId: sourceId, kind: kind, query: query)
         }
         
+        // Return every live suggestion to the picker, but persist only learnable ones
+        // (nil count or count > LibraryStore.minTagCount). Rare suggestions are transient.
+        var tags: [String] = []
+        var genres: [String] = []
+        var themes: [String] = []
+        var artists: [String] = []
+        var groups: [String] = []
+        var parodies: [String] = []
+        var counts: [String: Int] = [:]
+        for suggestion in results {
+            let cleaned = Self.stripTrailingTagCount(suggestion.name)
+            guard !cleaned.isEmpty else { continue }
+            guard LibraryStore.shouldLearnFilter(count: suggestion.count) else { continue }
+            let bucket = (suggestion.kind.isEmpty ? kind : suggestion.kind).lowercased()
+            switch bucket {
+            case "tag", "tags":
+                tags.append(cleaned)
+            case "genre", "genres":
+                genres.append(cleaned)
+            case "theme", "themes":
+                themes.append(cleaned)
+            case "artist", "artists":
+                artists.append(cleaned)
+            case "group", "groups":
+                groups.append(cleaned)
+            case "parody", "parodies":
+                parodies.append(cleaned)
+            default:
+                continue
+            }
+            if let count = suggestion.count {
+                counts[cleaned.lowercased()] = count
+                counts[suggestion.name.lowercased()] = count
+            }
+        }
+        if !tags.isEmpty || !genres.isEmpty || !themes.isEmpty || !artists.isEmpty || !groups.isEmpty || !parodies.isEmpty {
+            await LibraryStore.shared.recordLearnedFilters(
+                sourceId: sourceId,
+                tags: LibraryStore.mergedCaseInsensitive([], tags),
+                genres: LibraryStore.mergedCaseInsensitive([], genres),
+                themes: LibraryStore.mergedCaseInsensitive([], themes),
+                artists: LibraryStore.mergedCaseInsensitive([], artists),
+                groups: LibraryStore.mergedCaseInsensitive([], groups),
+                parodies: LibraryStore.mergedCaseInsensitive([], parodies),
+                counts: counts
+            )
+        }
         return results
     }
 
@@ -233,7 +332,7 @@ public actor ExtensionEngine {
     public func fuzzyMatchSuggestions(sourceId: String, kind: String, query: String) async -> [FilterSuggestion] {
         let schema = await getFilterSchema(sourceId: sourceId)
         let candidates: [String]
-        
+
         switch kind {
         case "tag":
             candidates = schema.tags ?? []
@@ -245,50 +344,162 @@ public actor ExtensionEngine {
             candidates = schema.genres ?? []
         case "theme":
             candidates = schema.themes ?? []
+        case "parody", "parodies":
+            candidates = schema.parodies ?? []
         case "type":
             candidates = schema.types ?? []
         default:
             return []
         }
-        
-        // Case-insensitive prefix matching and fuzzy (edit-distance) matching
-        let lowerQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let queryChars = Array(lowerQuery)
-        guard !queryChars.isEmpty else { return [] }
-        
-        var matches: [(String, Int)] = []
+
+        let normalizedQuery = Self.normalizeSuggestionText(query)
+        guard !normalizedQuery.isEmpty else { return [] }
+        let queryCount = normalizedQuery.count
+        let maxDistance: Int
+        switch queryCount {
+        case 0...2: maxDistance = 0
+        case 3...5: maxDistance = 1
+        case 6...9: maxDistance = 2
+        default: maxDistance = 3
+        }
+
+        struct ScoredMatch {
+            let display: String
+            let normalized: String
+            let rank: Int
+            let distance: Int
+            let isFuzzy: Bool
+        }
+
+        var matches: [ScoredMatch] = []
+        var seenNormalized = Set<String>()
         for candidate in candidates {
-            let lowerCandidate = candidate.lowercased()
-            // Prefix match
-            if lowerCandidate.hasPrefix(lowerQuery) {
-                matches.append((candidate, 0))
-            } else {
-                // Fuzzy match: check if query is subsequence of candidate
-                var j = 0
-                var fuzzyMatches = 0
-                for c in lowerCandidate {
-                    if j < queryChars.count && c == queryChars[j] {
-                        j += 1
-                        fuzzyMatches += 1
-                    }
-                }
-                // Accept fuzzy matches with > 70% match rate
-                if fuzzyMatches > queryChars.count * 3 / 4 {
-                    matches.append((candidate, queryChars.count - fuzzyMatches))
-                }
+            let normalized = Self.normalizeSuggestionText(candidate)
+            guard !normalized.isEmpty, seenNormalized.insert(normalized).inserted else { continue }
+
+            if normalized.hasPrefix(normalizedQuery) {
+                matches.append(ScoredMatch(display: candidate, normalized: normalized, rank: 0, distance: 0, isFuzzy: false))
+            } else if normalized.contains(normalizedQuery) {
+                matches.append(ScoredMatch(display: candidate, normalized: normalized, rank: 1, distance: 0, isFuzzy: false))
+            } else if maxDistance > 0,
+                      let distance = Self.boundedLevenshtein(normalizedQuery, normalized, maxDistance: maxDistance) {
+                matches.append(ScoredMatch(display: candidate, normalized: normalized, rank: 2, distance: distance, isFuzzy: true))
             }
         }
-        
-        // Sort by edit distance (lower is better) and limit to 20 results
-        matches.sort { $0.1 < $1.1 }
-        return Array(matches.prefix(20)).map { item in
+
+        matches.sort { lhs, rhs in
+            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+            if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
+            if lhs.normalized.count != rhs.normalized.count { return lhs.normalized.count < rhs.normalized.count }
+            if lhs.normalized != rhs.normalized { return lhs.normalized < rhs.normalized }
+            return lhs.display < rhs.display
+        }
+
+        return matches.prefix(20).map { item in
             FilterSuggestion(
-                name: item.0,
-                slug: item.0.lowercased().replacingOccurrences(of: " ", with: "-"),
+                name: item.display,
+                slug: item.normalized.replacingOccurrences(of: " ", with: "-"),
                 kind: kind,
                 count: nil,
-                isFuzzyMatch: matches.contains { $0.0 == item.0 && $0.1 > 0 }
+                isFuzzyMatch: item.isFuzzy
             )
+        }
+    }
+
+    private static func normalizeSuggestionText(_ text: String) -> String {
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+        return folded
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    /// Bounded Levenshtein distance: returns nil once the distance exceeds `maxDistance`.
+    private static func boundedLevenshtein(_ lhs: String, _ rhs: String, maxDistance: Int) -> Int? {
+        let a = Array(lhs)
+        let b = Array(rhs)
+        let n = a.count
+        let m = b.count
+        if abs(n - m) > maxDistance { return nil }
+        if n == 0 { return m <= maxDistance ? m : nil }
+        if m == 0 { return n <= maxDistance ? n : nil }
+
+        var previous = Array(0...m)
+        var current = [Int](repeating: 0, count: m + 1)
+        for i in 1...n {
+            current[0] = i
+            var rowMinimum = i
+            for j in 1...m {
+                let substitutionCost = a[i - 1] == b[j - 1] ? 0 : 1
+                let value = min(
+                    previous[j] + 1,
+                    current[j - 1] + 1,
+                    previous[j - 1] + substitutionCost
+                )
+                current[j] = value
+                if value < rowMinimum { rowMinimum = value }
+            }
+            if rowMinimum > maxDistance { return nil }
+            swap(&previous, &current)
+        }
+        let distance = previous[m]
+        return distance <= maxDistance ? distance : nil
+    }
+
+    /// Strips trailing tag/vote counts like "(1,234)", "12K", or "1234" while
+    /// preserving trailing title digits such as "Persona 5".
+    private static func stripTrailingTagCount(_ raw: String) -> String {
+        raw.replacingOccurrences(
+            of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]|\d[\d,.]*\d)\s*$"#,
+            with: "",
+            options: .regularExpression
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private struct JSTagDirectoryEntry: Decodable {
+        let name: String
+        let count: Int?
+
+        enum CodingKeys: String, CodingKey { case name, tag, count }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let primaryName = try c.decodeIfPresent(String.self, forKey: .name)
+            let fallbackName = try c.decodeIfPresent(String.self, forKey: .tag)
+            guard let name = primaryName ?? fallbackName else {
+                throw DecodingError.keyNotFound(
+                    CodingKeys.name,
+                    .init(codingPath: decoder.codingPath, debugDescription: "Missing tag name")
+                )
+            }
+            self.name = name
+            if let intCount = try? c.decode(Int.self, forKey: .count) {
+                self.count = intCount
+            } else if let doubleCount = try? c.decode(Double.self, forKey: .count) {
+                self.count = Int(doubleCount)
+            } else if let stringCount = try? c.decode(String.self, forKey: .count) {
+                self.count = Self.parseCount(stringCount)
+            } else {
+                self.count = nil
+            }
+        }
+
+        private static func parseCount(_ raw: String) -> Int? {
+            let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: ",", with: "")
+                .uppercased()
+            guard !normalized.isEmpty else { return nil }
+            var multiplier = 1.0
+            var numberPart = normalized
+            if normalized.hasSuffix("K") {
+                multiplier = 1_000
+                numberPart = String(normalized.dropLast())
+            } else if normalized.hasSuffix("M") {
+                multiplier = 1_000_000
+                numberPart = String(normalized.dropLast())
+            }
+            guard let value = Double(numberPart) else { return nil }
+            return Int(value * multiplier)
         }
     }
 
@@ -309,20 +520,18 @@ public actor ExtensionEngine {
             let themes: [String]?
             let artists: [String]?
             let groups: [String]?
+            let parodies: [String]?
         }
         let dto = try JSONDecoder().decode(JSMangaDetail.self, from: Data(raw.utf8))
         let stripCount: (String) -> String = { rawTag in
-            rawTag.replacingOccurrences(
-                of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#,
-                with: "",
-                options: .regularExpression
-            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            Self.stripTrailingTagCount(rawTag)
         }
         let cleanGenres = (dto.genres ?? []).map(stripCount).filter { !$0.isEmpty }
         let cleanTags = (dto.tags ?? []).map(stripCount).filter { !$0.isEmpty }
         let cleanThemes = (dto.themes ?? []).map(stripCount).filter { !$0.isEmpty }
         let cleanArtists = ((dto.artists ?? []) + (dto.author.map { [$0] } ?? [])).map(stripCount).filter { !$0.isEmpty }
         let cleanGroups = (dto.groups ?? []).map(stripCount).filter { !$0.isEmpty }
+        let cleanParodies = (dto.parodies ?? []).map(stripCount).filter { !$0.isEmpty }
         var mergedLabels: [String] = []
         var seenLabels = Set<String>()
         for label in cleanGenres + cleanTags + cleanThemes {
@@ -339,37 +548,106 @@ public actor ExtensionEngine {
             author: dto.author ?? cleanArtists.first,
             status: dto.status,
             summary: dto.summary,
-            genres: mergedLabels
+            genres: mergedLabels,
+            themes: cleanThemes,
+            tags: cleanTags,
+            artists: cleanArtists,
+            groups: cleanGroups,
+            parodies: cleanParodies
         )
-        // Passively learn tags/genres/themes/artists/groups from every opened manga
+        // Passively learn tags/genres/themes/artists/groups/parodies from every opened manga
         await LibraryStore.shared.recordLearnedFilters(
             sourceId: sourceId,
             tags: cleanTags.isEmpty ? cleanGenres : cleanTags,
             genres: cleanGenres,
             themes: cleanThemes,
             artists: cleanArtists,
-            groups: cleanGroups
+            groups: cleanGroups,
+            parodies: cleanParodies
         )
         return manga
     }
 
-    /// Fetches a live `/tags` directory page from extensions that implement `fetchTagDirectory(page)`
+    /// Per-source Popular directory sync TTL (7 days).
+    public static let directorySyncTTL: TimeInterval = 7 * 24 * 60 * 60
+
+    /// TTL-gated Popular directory sync entry point. Delegates to `fetchTagDirectory`.
+    public func harvestFilterOptions(sourceId: String) async -> [String] {
+        await fetchTagDirectory(sourceId: sourceId, page: 1)
+    }
+
+    /// Fetches a live `/tags` directory from extensions that implement `fetchTagDirectory(page)`
     /// and merges the discovered tags into the persistent learned filters store.
-    public func fetchTagDirectory(sourceId: String, page: Int = 1) async -> [String] {
+    /// Accepts legacy `[String]` and `{name, count}` objects; count-filtered pages paginate
+    /// until an entry at or below `LibraryStore.minTagCount` is seen. Skips network work when
+    /// this source was synced within the 7-day directory TTL.
+    public func fetchTagDirectory(sourceId: String, page: Int = 1, maxPages: Int = 10) async -> [String] {
         guard await hasJSFunction(sourceId: sourceId, name: "fetchTagDirectory") else {
             return []
         }
-        guard let raw = try? await callJSONFunction(sourceId: sourceId, name: "fetchTagDirectory", args: [.integer(page)]),
-              let tags = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) else {
-            return []
+        if let lastSync = await LibraryStore.shared.directorySyncDate(for: sourceId),
+           Date().timeIntervalSince(lastSync) < Self.directorySyncTTL {
+            return await LibraryStore.shared.learnedTags(for: sourceId)
         }
-        await LibraryStore.shared.recordLearnedFilters(sourceId: sourceId, tags: tags)
-        return tags
+        var collected: [String] = []
+        var counts: [String: Int] = [:]
+        var currentPage = max(1, page)
+        let pageLimit = max(1, maxPages)
+        var pagesFetched = 0
+        var didFetchDirectory = false
+        while pagesFetched < pageLimit {
+            pagesFetched += 1
+            guard let raw = try? await callJSONFunction(sourceId: sourceId, name: "fetchTagDirectory", args: [.integer(currentPage)]),
+                  !raw.isEmpty else {
+                break
+            }
+            let data = Data(raw.utf8)
+            let entries: [(name: String, count: Int?)]
+            var isLegacy = false
+            if let strings = try? JSONDecoder().decode([String].self, from: data) {
+                isLegacy = true
+                entries = strings.map { (name: $0, count: Optional<Int>.none) }
+            } else if let objects = try? JSONDecoder().decode([JSTagDirectoryEntry].self, from: data) {
+                entries = objects.map { (name: $0.name, count: $0.count) }
+            } else {
+                break
+            }
+            guard !entries.isEmpty else { break }
+            didFetchDirectory = true
+            var hasCounts = false
+            var reachedThreshold = false
+            for entry in entries {
+                if let count = entry.count {
+                    hasCounts = true
+                    if count <= LibraryStore.minTagCount {
+                        reachedThreshold = true
+                        break
+                    }
+                }
+                let cleaned = Self.stripTrailingTagCount(entry.name)
+                if !cleaned.isEmpty {
+                    collected.append(cleaned)
+                    if let count = entry.count {
+                        counts[cleaned.lowercased()] = count
+                        counts[entry.name.lowercased()] = count
+                    }
+                }
+            }
+            if isLegacy || !hasCounts || reachedThreshold { break }
+            currentPage += 1
+        }
+        guard didFetchDirectory else { return [] }
+        let unique = LibraryStore.mergedCaseInsensitive([], collected)
+        if !unique.isEmpty {
+            await LibraryStore.shared.recordLearnedFilters(sourceId: sourceId, tags: unique, counts: counts)
+        }
+        await LibraryStore.shared.markDirectorySynced(sourceId: sourceId)
+        return unique
     }
 
     public func getChapters(sourceId: String, mangaId: String) async throws -> [Chapter] {
         if let rawId = suwayomiRawId(sourceId) {
-            return try await SuwayomiClient.shared.fetchChapters(rawSourceId: rawId, mangaId: mangaId)
+            return try await SuwayomiClient.shared.fetchChapters(rawSourceId: rawId, mangaId: mangaId).sortedForReading()
         }
         let raw = try await callJSONFunction(sourceId: sourceId, name: "getChapters", args: [.string(mangaId)])
         struct JSChapter: Decodable {
@@ -405,7 +683,7 @@ public actor ExtensionEngine {
                 scanlator: $0.scanlator,
                 uploadedAt: $0.uploadedAt
             )
-        }
+        }.sortedForReading()
     }
 
     public func getPages(sourceId: String, chapterId: String) async throws -> [MangaPage] {
@@ -474,6 +752,9 @@ public actor ExtensionEngine {
 
     public func installFromRepoURL(_ rawURL: URL) async throws -> RepoInstallOutcome {
         let url = Self.normalizeGitHubRepoURL(rawURL)
+        guard NetworkSecurity.isSecureRemoteURL(url) else {
+            throw ExtensionError.invalidScript("Repository URL must use HTTPS: \(url.absoluteString)")
+        }
 
         // 1. Direct single .js extension file (parses // @id, // @name, // @version, // @baseURL, // @nsfw, // @iconURL)
         if url.pathExtension.lowercased() == "js" {
@@ -484,8 +765,11 @@ public actor ExtensionEngine {
             }
             let meta = Self.parseJSMetadata(from: script)
             let fileName = url.deletingPathExtension().lastPathComponent
+            let safeFileName = fileName.lowercased()
+                .replacingOccurrences(of: "[^a-z0-9._-]", with: "-", options: .regularExpression)
+            let fallbackId = safeFileName.isEmpty ? "custom.extension" : "custom.\(safeFileName)"
             let source = ExtensionSource(
-                id: meta["id"] ?? "custom.\(fileName.lowercased())",
+                id: meta["id"] ?? fallbackId,
                 name: meta["name"] ?? fileName,
                 version: meta["version"] ?? "1.0.0",
                 language: meta["language"] ?? meta["lang"] ?? "en",
@@ -496,7 +780,6 @@ public actor ExtensionEngine {
                 isBuiltIn: false,
                 isNSFW: (meta["nsfw"] ?? "false").lowercased() == "true"
             )
-            try register(source: source)
             try await LibraryStore.shared.addOrUpdateSource(source)
             return .installedJS(repoName: source.name, count: 1)
         }
@@ -559,8 +842,8 @@ public actor ExtensionEngine {
                 await enableBuiltIns(matched)
                 return .tachiyomiRepo(repoURL: resolvedURL.absoluteString, entries: parsed, matchedBuiltIns: matched)
             }
-            await enableBuiltIns(BuiltInExtensions.all)
-            return .tachiyomiRepo(repoURL: resolvedURL.absoluteString, entries: [], matchedBuiltIns: BuiltInExtensions.all)
+            // No sibling manifest: do not enable unrelated built-ins on a guess.
+            return .tachiyomiRepo(repoURL: resolvedURL.absoluteString, entries: [], matchedBuiltIns: [])
         }
 
         // 5. Tachiyomi / Keiyoushi / Yuzono index.min.json (including empty [] legacy placeholders)
@@ -581,6 +864,9 @@ public actor ExtensionEngine {
     /// without force-installing every source immediately.
     public func fetchSavedRepo(from rawURL: URL) async throws -> SavedRepo {
         let url = Self.normalizeGitHubRepoURL(rawURL)
+        guard NetworkSecurity.isSecureRemoteURL(url) else {
+            throw ExtensionError.invalidScript("Repository URL must use HTTPS: \(url.absoluteString)")
+        }
         let (data, response) = try await session.data(from: url)
         try validateHTTP(response, url: url)
 
@@ -605,8 +891,9 @@ public actor ExtensionEngine {
     }
 
     public func installSource(from entry: RepoSourceEntry) async throws -> ExtensionSource {
-        guard let scriptURL = Self.makeURL(from: entry.scriptURL) else {
-            throw ExtensionError.invalidScript("Bad scriptURL: \(entry.scriptURL)")
+        guard let scriptURL = Self.makeURL(from: entry.scriptURL),
+              NetworkSecurity.isSecureRemoteURL(scriptURL) else {
+            throw ExtensionError.invalidScript("Bad or insecure scriptURL: \(entry.scriptURL)")
         }
         let (data, response) = try await session.data(from: scriptURL)
         try validateHTTP(response, url: scriptURL)
@@ -625,7 +912,6 @@ public actor ExtensionEngine {
             isBuiltIn: false,
             isNSFW: entry.isNsfw
         )
-        try register(source: source)
         return source
     }
 
@@ -708,7 +994,6 @@ public actor ExtensionEngine {
 
     private func enableBuiltIns(_ sources: [ExtensionSource]) async {
         for src in sources {
-            try? register(source: src)
             try? await LibraryStore.shared.addOrUpdateSource(src)
         }
     }
@@ -717,9 +1002,9 @@ public actor ExtensionEngine {
         guard let state = states[sourceId] else { return false }
         return await withCheckedContinuation { continuation in
             workQueue.addOperation {
-                state.lock.lock()
-                defer { state.lock.unlock() }
-                let exists = state.context.objectForKeyedSubscript(name).map { !$0.isUndefined } ?? false
+                let exists = state.executionQueue.sync {
+                    state.context.objectForKeyedSubscript(name).map { !$0.isUndefined } ?? false
+                }
                 continuation.resume(returning: exists)
             }
         }
@@ -730,37 +1015,41 @@ public actor ExtensionEngine {
             throw ExtensionError.sourceNotFound(sourceId)
         }
         return try await withCheckedThrowingContinuation { continuation in
+            // Note: JSC cannot forcibly interrupt a running synchronous JS call, so the worker thread may stay occupied until JS returns.
+            let resumeBox = ResumeBox(continuation)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
+                resumeBox.resume(.failure(ExtensionError.timeout("30s")))
+            }
             workQueue.addOperation {
-                state.lock.lock()
-                defer { state.lock.unlock() }
-
-                state.lastError = nil
-                let ctx = state.context
-                guard let fn = ctx.objectForKeyedSubscript(name), !fn.isUndefined else {
-                    continuation.resume(throwing: ExtensionError.invalidScript("Missing function '\(name)' in \(sourceId)"))
-                    return
-                }
-                ctx.exception = nil
-                let arguments = args.map(\.foundationValue)
-                let result = fn.call(withArguments: arguments)
-                if let exception = ctx.exception {
-                    continuation.resume(throwing: ExtensionError.jsException(exception.toString() ?? "Unknown JS error"))
-                    return
-                }
-                let jsonString = result?.toString() ?? ""
-                if jsonString.isEmpty || jsonString == "undefined" {
-                    if let err = state.lastError {
-                        continuation.resume(throwing: ExtensionError.networkFailure(err))
-                    } else {
-                        continuation.resume(throwing: ExtensionError.invalidResponse("Function '\(name)' returned empty or undefined"))
+                state.executionQueue.sync {
+                    state.setLastError(nil)
+                    let ctx = state.context
+                    guard let fn = ctx.objectForKeyedSubscript(name), !fn.isUndefined else {
+                        resumeBox.resume(.failure(ExtensionError.invalidScript("Missing function '\(name)' in \(sourceId)")))
+                        return
                     }
-                    return
+                    ctx.exception = nil
+                    let arguments = args.map(\.foundationValue)
+                    let result = fn.call(withArguments: arguments)
+                    if let exception = ctx.exception {
+                        resumeBox.resume(.failure(ExtensionError.jsException(exception.toString() ?? "Unknown JS error")))
+                        return
+                    }
+                    let jsonString = result?.toString() ?? ""
+                    if jsonString.isEmpty || jsonString == "undefined" {
+                        if let err = state.currentLastError() {
+                            resumeBox.resume(.failure(ExtensionError.networkFailure(err)))
+                        } else {
+                            resumeBox.resume(.failure(ExtensionError.invalidResponse("Function '\(name)' returned empty or undefined")))
+                        }
+                        return
+                    }
+                    if (jsonString == "[]" || jsonString == "{}"), let err = state.currentLastError() {
+                        resumeBox.resume(.failure(ExtensionError.networkFailure(err)))
+                        return
+                    }
+                    resumeBox.resume(.success(jsonString))
                 }
-                if (jsonString == "[]" || jsonString == "{}"), let err = state.lastError {
-                    continuation.resume(throwing: ExtensionError.networkFailure(err))
-                    return
-                }
-                continuation.resume(returning: jsonString)
             }
         }
     }
@@ -775,36 +1064,45 @@ public actor ExtensionEngine {
             let genres: [String]?
             let tags: [String]?
             let themes: [String]?
+            let artists: [String]?
+            let groups: [String]?
+            let parodies: [String]?
         }
         let items = try JSONDecoder().decode([JSMangaSummary].self, from: Data(raw.utf8))
         let clean: ([String]) -> [String] = { values in
-            values.map {
-                $0.replacingOccurrences(
-                    of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#,
-                    with: "",
-                    options: .regularExpression
-                ).trimmingCharacters(in: .whitespacesAndNewlines)
-            }.filter { !$0.isEmpty }
+            values.map { Self.stripTrailingTagCount($0) }.filter { !$0.isEmpty }
         }
         let learnedTags = clean(items.flatMap { $0.tags ?? [] })
         let learnedGenres = clean(items.flatMap { $0.genres ?? [] })
         let learnedThemes = clean(items.flatMap { $0.themes ?? [] })
+        let learnedArtists = clean(items.flatMap { $0.artists ?? [] } + items.compactMap(\.author))
+        let learnedGroups = clean(items.flatMap { $0.groups ?? [] })
+        let learnedParodies = clean(items.flatMap { $0.parodies ?? [] })
         await LibraryStore.shared.recordLearnedFilters(
             sourceId: sourceId,
             tags: learnedTags.isEmpty ? learnedGenres : learnedTags,
             genres: learnedGenres,
-            themes: learnedThemes
+            themes: learnedThemes,
+            artists: learnedArtists,
+            groups: learnedGroups,
+            parodies: learnedParodies
         )
 
         return items.map {
-            Manga(
+            let itemArtists = clean(($0.artists ?? []) + ($0.author.map { [$0] } ?? []))
+            return Manga(
                 id: $0.id,
                 sourceId: sourceId,
                 title: $0.title,
                 coverURL: $0.coverURL,
-                author: $0.author,
+                author: $0.author ?? itemArtists.first,
                 status: $0.status,
-                genres: Array(Set(clean(($0.genres ?? []) + ($0.tags ?? []) + ($0.themes ?? [])))).sorted()
+                genres: Array(Set(clean(($0.genres ?? []) + ($0.tags ?? []) + ($0.themes ?? [])))).sorted(),
+                themes: clean($0.themes ?? []),
+                tags: clean($0.tags ?? []),
+                artists: itemArtists,
+                groups: clean($0.groups ?? []),
+                parodies: clean($0.parodies ?? [])
             )
         }
     }
@@ -817,7 +1115,7 @@ public actor ExtensionEngine {
         let httpGetWithMeta: @convention(block) (String, String?) -> String = { [weak state] urlString, headersJSON in
             guard let url = Self.makeURL(from: urlString) else {
                 let err = "Invalid URL: \(urlString)"
-                state?.lastError = err
+                state?.setLastError("Invalid URL: \(urlString)")
                 return Self.encodeMetaResponse(statusCode: 0, body: "", finalURL: urlString, headers: [:], error: err)
             }
             var request = URLRequest(url: url)
@@ -829,20 +1127,20 @@ public actor ExtensionEngine {
                 || WebViewSolver.isVerificationPage(body)
             if needsManualVerification {
                 let msg = "Manual verification required for \(url.host ?? "this site"). Tap Verify in WebView, complete the check, close the sheet, then retry."
-                state?.lastError = msg
+                state?.setLastError(msg)
                 return Self.encodeMetaResponse(statusCode: statusCode, body: "", finalURL: finalURL, headers: respHeaders, error: msg)
             }
             if let netErr {
-                state?.lastError = netErr
+                state?.setLastError(netErr)
             } else if statusCode >= 400 {
-                state?.lastError = "HTTP \(statusCode) from \(url.host ?? "server")"
+                state?.setLastError("HTTP \(statusCode) from \(url.host ?? "server")")
             }
             return Self.encodeMetaResponse(statusCode: statusCode, body: body, finalURL: finalURL, headers: respHeaders, error: netErr)
         }
 
         let httpGet: @convention(block) (String, String?) -> String = { [weak state] urlString, headersJSON in
             guard let url = Self.makeURL(from: urlString) else {
-                state?.lastError = "Invalid URL: \(urlString)"
+                state?.setLastError("Invalid URL: \(urlString)")
                 return ""
             }
             var request = URLRequest(url: url)
@@ -853,13 +1151,13 @@ public actor ExtensionEngine {
             let needsManualVerification = statusCode == 403 || statusCode == 503
                 || WebViewSolver.isVerificationPage(body)
             if needsManualVerification {
-                state?.lastError = "Manual verification required for \(url.host ?? "this site"). Tap Verify in WebView, complete the check, close the sheet, then retry."
+                state?.setLastError("Manual verification required for \(url.host ?? "this site"). Tap Verify in WebView, complete the check, close the sheet, then retry.")
                 return ""
             }
             if let netErr {
-                state?.lastError = netErr
+                state?.setLastError(netErr)
             } else if statusCode >= 400 {
-                state?.lastError = "HTTP \(statusCode) from \(url.host ?? "server")"
+                state?.setLastError("HTTP \(statusCode) from \(url.host ?? "server")")
             }
             return body
         }
@@ -870,11 +1168,11 @@ public actor ExtensionEngine {
             let selector: String? = (selectorVal?.isString == true) ? selectorVal?.toString() : nil
             let html = Self.performSyncWebViewFetch(url: url, waitSeconds: waitSec, selector: selector)
             if WebViewSolver.isVerificationPage(html) {
-                state?.lastError = "Manual verification required for \(url.host ?? "this site"). Tap Verify in WebView, complete the check, close the sheet, then retry."
+                state?.setLastError("Manual verification required for \(url.host ?? "this site"). Tap Verify in WebView, complete the check, close the sheet, then retry.")
                 return ""
             }
             if html.isEmpty {
-                state?.lastError = "WebView failed to load \(url.host ?? urlString)"
+                state?.setLastError("WebView failed to load \(url.host ?? urlString)")
             }
             return html
         }
@@ -887,9 +1185,9 @@ public actor ExtensionEngine {
             Self.applyHeaders(headersJSON, to: &request)
             let (respBody, statusCode, _, _, netErr) = Self.performSyncRequest(request, using: session)
             if let netErr {
-                state?.lastError = netErr
+                state?.setLastError(netErr)
             } else if statusCode >= 400 {
-                state?.lastError = "HTTP \(statusCode) POST error"
+                state?.setLastError("HTTP \(statusCode) POST error")
             }
             return respBody
         }
@@ -951,46 +1249,170 @@ public actor ExtensionEngine {
         warn: function() { nativeLog("[WARN] " + Array.prototype.slice.call(arguments).join(" ")); },
         error: function() { nativeLog("[ERROR] " + Array.prototype.slice.call(arguments).join(" ")); }
     };
+    function _komaUspDecode(value) {
+        var s = String(value).replace(/\\+/g, " ");
+        try {
+            return decodeURIComponent(s);
+        } catch (e) {
+            return s;
+        }
+    }
+    function _komaUspEncode(value) {
+        return encodeURIComponent(String(value))
+            .replace(/[!'()~]/g, function(c) {
+                return "%" + c.charCodeAt(0).toString(16).toUpperCase();
+            })
+            .replace(/%20/g, "+");
+    }
+    function _komaUspIterator(items) {
+        var index = 0;
+        var iterator = {
+            next: function() {
+                if (index < items.length) {
+                    return { value: items[index++], done: false };
+                }
+                return { value: undefined, done: true };
+            }
+        };
+        if (typeof Symbol !== "undefined" && Symbol.iterator) {
+            iterator[Symbol.iterator] = function() { return this; };
+        }
+        return iterator;
+    }
     function URLSearchParams(init) {
         this._pairs = [];
+        if (init === undefined || init === null) return;
         if (typeof init === "string") {
             var s = init.charAt(0) === "?" ? init.slice(1) : init;
             if (s.length > 0) {
                 var parts = s.split("&");
                 for (var i = 0; i < parts.length; i++) {
+                    if (parts[i] === "") continue;
                     var eq = parts[i].indexOf("=");
                     var rawK = eq >= 0 ? parts[i].slice(0, eq) : parts[i];
                     var rawV = eq >= 0 ? parts[i].slice(eq + 1) : "";
-                    this._pairs.push([
-                        decodeURIComponent(rawK.replace(/\\+/g, " ")),
-                        decodeURIComponent(rawV.replace(/\\+/g, " "))
-                    ]);
+                    this._pairs.push([_komaUspDecode(rawK), _komaUspDecode(rawV)]);
                 }
             }
-        } else if (init && typeof init === "object") {
-            for (var k in init) {
-                if (Object.prototype.hasOwnProperty.call(init, k)) {
-                    this._pairs.push([String(k), String(init[k])]);
+            return;
+        }
+        if (init instanceof URLSearchParams) {
+            for (var p = 0; p < init._pairs.length; p++) {
+                this._pairs.push([init._pairs[p][0], init._pairs[p][1]]);
+            }
+            return;
+        }
+        if (typeof Symbol !== "undefined" && Symbol.iterator && typeof init[Symbol.iterator] === "function") {
+            var iterator = init[Symbol.iterator]();
+            var step;
+            while (!(step = iterator.next()).done) {
+                var pair = step.value;
+                if (Array.isArray(pair) && pair.length >= 2) {
+                    this._pairs.push([String(pair[0]), String(pair[1])]);
                 }
+            }
+            return;
+        }
+        if (Array.isArray(init)) {
+            for (var a = 0; a < init.length; a++) {
+                var item = init[a];
+                if (Array.isArray(item) && item.length >= 2) {
+                    this._pairs.push([String(item[0]), String(item[1])]);
+                }
+            }
+            return;
+        }
+        if (typeof init === "object") {
+            var keys = Object.keys(init);
+            for (var k = 0; k < keys.length; k++) {
+                this._pairs.push([String(keys[k]), String(init[keys[k]])]);
             }
         }
     }
     URLSearchParams.prototype.append = function(k, v) { this._pairs.push([String(k), String(v)]); };
+    URLSearchParams.prototype.delete = function(k, v) {
+        var name = String(k);
+        if (arguments.length > 1) {
+            var val = String(v);
+            this._pairs = this._pairs.filter(function(p) { return !(p[0] === name && p[1] === val); });
+        } else {
+            this._pairs = this._pairs.filter(function(p) { return p[0] !== name; });
+        }
+    };
     URLSearchParams.prototype.set = function(k, v) {
-        this._pairs = this._pairs.filter(function(p) { return p[0] !== String(k); });
-        this._pairs.push([String(k), String(v)]);
+        var name = String(k);
+        var val = String(v);
+        var found = false;
+        var out = [];
+        for (var i = 0; i < this._pairs.length; i++) {
+            var p = this._pairs[i];
+            if (p[0] === name) {
+                if (!found) {
+                    out.push([name, val]);
+                    found = true;
+                }
+            } else {
+                out.push([p[0], p[1]]);
+            }
+        }
+        if (!found) out.push([name, val]);
+        this._pairs = out;
     };
     URLSearchParams.prototype.get = function(k) {
+        var name = String(k);
         for (var i = 0; i < this._pairs.length; i++) {
-            if (this._pairs[i][0] === String(k)) return this._pairs[i][1];
+            if (this._pairs[i][0] === name) return this._pairs[i][1];
         }
         return null;
     };
+    URLSearchParams.prototype.getAll = function(k) {
+        var name = String(k);
+        var out = [];
+        for (var i = 0; i < this._pairs.length; i++) {
+            if (this._pairs[i][0] === name) out.push(this._pairs[i][1]);
+        }
+        return out;
+    };
+    URLSearchParams.prototype.has = function(k, v) {
+        var name = String(k);
+        var hasValue = arguments.length > 1;
+        var val = hasValue ? String(v) : null;
+        for (var i = 0; i < this._pairs.length; i++) {
+            if (this._pairs[i][0] === name && (!hasValue || this._pairs[i][1] === val)) return true;
+        }
+        return false;
+    };
+    URLSearchParams.prototype.sort = function() {
+        var indexed = this._pairs.map(function(p, i) { return { pair: p, index: i }; });
+        indexed.sort(function(a, b) {
+            if (a.pair[0] < b.pair[0]) return -1;
+            if (a.pair[0] > b.pair[0]) return 1;
+            return a.index - b.index;
+        });
+        this._pairs = indexed.map(function(entry) { return entry.pair; });
+    };
+    URLSearchParams.prototype.forEach = function(callback, thisArg) {
+        for (var i = 0; i < this._pairs.length; i++) {
+            callback.call(thisArg, this._pairs[i][1], this._pairs[i][0], this);
+        }
+    };
+    URLSearchParams.prototype.entries = function() {
+        return _komaUspIterator(this._pairs.map(function(p) { return [p[0], p[1]]; }));
+    };
+    URLSearchParams.prototype.keys = function() {
+        return _komaUspIterator(this._pairs.map(function(p) { return p[0]; }));
+    };
+    URLSearchParams.prototype.values = function() {
+        return _komaUspIterator(this._pairs.map(function(p) { return p[1]; }));
+    };
     URLSearchParams.prototype.toString = function() {
         return this._pairs.map(function(p) {
-            return encodeURIComponent(p[0]) + "=" + encodeURIComponent(p[1]);
+            return _komaUspEncode(p[0]) + "=" + _komaUspEncode(p[1]);
         }).join("&");
     };
+    if (typeof Symbol !== "undefined" && Symbol.iterator) {
+        URLSearchParams.prototype[Symbol.iterator] = URLSearchParams.prototype.entries;
+    }
     """
 
     private static func selectElementsJSON(html: String, selector: String, firstOnly: Bool) -> String {
@@ -1095,18 +1517,25 @@ public actor ExtensionEngine {
     }
 
     private static func makeURL(from raw: String) -> URL? {
+        let candidate: URL?
         if let direct = URL(string: raw) {
-            return direct
+            candidate = direct
+        } else {
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.remove(charactersIn: "[]")
+            let parts = raw.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2 {
+                let base = String(parts[0])
+                let query = String(parts[1]).addingPercentEncoding(withAllowedCharacters: allowed) ?? String(parts[1])
+                candidate = URL(string: "\(base)?\(query)")
+            } else {
+                candidate = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap { URL(string: $0) }
+            }
         }
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "[]")
-        let parts = raw.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-        if parts.count == 2 {
-            let base = String(parts[0])
-            let query = String(parts[1]).addingPercentEncoding(withAllowedCharacters: allowed) ?? String(parts[1])
-            return URL(string: "\(base)?\(query)")
+        guard let url = candidate, NetworkSecurity.hasWebScheme(url), let host = url.host, !host.isEmpty else {
+            return nil
         }
-        return raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap { URL(string: $0) }
+        return url
     }
 
     private static func applyHeaders(_ headersJSON: String?, to request: inout URLRequest) {
@@ -1122,13 +1551,17 @@ public actor ExtensionEngine {
 
     private static func performSyncRequest(_ request: URLRequest, using session: URLSession) -> (String, Int, String, [String: String], String?) {
         let semaphore = DispatchSemaphore(value: 0)
-        var resultString = ""
-        var statusCode = 0
-        var finalURL = request.url?.absoluteString ?? ""
-        var respHeaders: [String: String] = [:]
-        var errorMessage: String?
+        let lock = NSLock()
+        var timedOut = false
+        let initialURL = request.url?.absoluteString ?? ""
+        var result: (String, Int, String, [String: String], String?) = ("", 0, initialURL, [:], nil)
 
         session.dataTask(with: request) { data, response, error in
+            var body = ""
+            var statusCode = 0
+            var finalURL = initialURL
+            var respHeaders: [String: String] = [:]
+            var errorMessage: String?
             if let error {
                 errorMessage = error.localizedDescription
             }
@@ -1142,24 +1575,52 @@ public actor ExtensionEngine {
                 }
             }
             if let data, let text = String(data: data, encoding: .utf8) {
-                resultString = text
+                body = text
             }
-            semaphore.signal()
+            lock.lock()
+            let shouldCommit = !timedOut
+            if shouldCommit {
+                result = (body, statusCode, finalURL, respHeaders, errorMessage)
+            }
+            lock.unlock()
+            if shouldCommit {
+                semaphore.signal()
+            }
         }.resume()
-        if semaphore.wait(timeout: .now() + 25) == .timedOut {
-            errorMessage = "Request timed out"
+        let waitResult = semaphore.wait(timeout: .now() + 25)
+        lock.lock()
+        defer { lock.unlock() }
+        if waitResult == .timedOut {
+            timedOut = true
+            return ("", 0, initialURL, [:], "Request timed out")
         }
-        return (resultString, statusCode, finalURL, respHeaders, errorMessage)
+        return result
     }
 
     private static func performSyncWebViewFetch(url: URL, waitSeconds: TimeInterval, selector: String?) -> String {
         let semaphore = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var timedOut = false
         var html = ""
         Task { @MainActor in
-            html = await WebViewSolver.shared.fetchHTML(url: url, waitSeconds: waitSeconds, waitForSelector: selector)
-            semaphore.signal()
+            let value = await WebViewSolver.shared.fetchHTML(url: url, waitSeconds: waitSeconds, waitForSelector: selector)
+            lock.lock()
+            let shouldCommit = !timedOut
+            if shouldCommit {
+                html = value
+            }
+            lock.unlock()
+            if shouldCommit {
+                semaphore.signal()
+            }
         }
-        _ = semaphore.wait(timeout: .now() + waitSeconds + 3)
+        let waitResult = semaphore.wait(timeout: .now() + waitSeconds + 3)
+        lock.lock()
+        defer { lock.unlock() }
+        if waitResult == .timedOut {
+            timedOut = true
+            return ""
+        }
         return html
     }
 }

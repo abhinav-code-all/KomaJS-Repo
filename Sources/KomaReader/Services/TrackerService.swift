@@ -8,24 +8,24 @@ public final class TrackerService {
     public static let shared = TrackerService()
 
     public var aniListToken: String {
-        didSet { UserDefaults.standard.set(aniListToken, forKey: "koma.anilist.token") }
+        didSet { KeychainStore.setSecret(aniListToken, forKey: "koma.anilist.token") }
     }
 
     public var malAccessToken: String {
-        didSet { UserDefaults.standard.set(malAccessToken, forKey: "koma.mal.token") }
+        didSet { KeychainStore.setSecret(malAccessToken, forKey: "koma.mal.token") }
     }
 
     public var malClientId: String {
-        didSet { UserDefaults.standard.set(malClientId, forKey: "koma.mal.clientId") }
+        didSet { KeychainStore.setSecret(malClientId, forKey: "koma.mal.clientId") }
     }
 
     private let aniListEndpoint = URL(string: "https://graphql.anilist.co")!
     private let malAPIBase = "https://api.myanimelist.net/v2"
 
     private init() {
-        self.aniListToken = UserDefaults.standard.string(forKey: "koma.anilist.token") ?? ""
-        self.malAccessToken = UserDefaults.standard.string(forKey: "koma.mal.token") ?? ""
-        self.malClientId = UserDefaults.standard.string(forKey: "koma.mal.clientId") ?? ""
+        self.aniListToken = KeychainStore.migratedString(forKey: "koma.anilist.token")
+        self.malAccessToken = KeychainStore.migratedString(forKey: "koma.mal.token")
+        self.malClientId = KeychainStore.migratedString(forKey: "koma.mal.clientId")
     }
 
     // MARK: - AniList

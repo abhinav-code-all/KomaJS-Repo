@@ -12,6 +12,7 @@ public struct SettingsView: View {
     @State private var autoBackups: [URL] = []
     @State private var healthReports: [String: ExtensionHealthReport] = [:]
     @State private var isTestingExtensions = false
+    @State private var showAddCustomSiteSheet = false
     @State private var suwayomiStatus: String?
     @State private var isConnectingSuwayomi = false
 
@@ -83,6 +84,12 @@ public struct SettingsView: View {
 
                 Section("Installed Extensions (\(store.sources.count))") {
                     Button {
+                        showAddCustomSiteSheet = true
+                    } label: {
+                        Label("Add Custom Site (Name + URL)", systemImage: "wand.and.stars")
+                    }
+
+                    Button {
                         Task { await testAllExtensions() }
                     } label: {
                         HStack {
@@ -104,21 +111,23 @@ public struct SettingsView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
                             if let report = healthReports[source.id] {
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Image(systemName: report.isHealthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                         .foregroundStyle(report.isHealthy ? .green : .orange)
                                     Text("P:\(report.popularOK ? "✓" : "✗") D:\(report.detailsOK ? "✓" : "✗") C:\(report.chaptersOK ? "✓" : "✗") Pg:\(report.pagesOK ? "✓" : "✗") • \(report.latencyMs)ms")
-                                        .font(.caption2.monospacedDigit())
+                                        .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.trailing)
                                 }
                             } else {
                                 Text(source.isEnabled ? "Active" : "Disabled")
-                                    .font(.caption)
-                                    .foregroundStyle(source.isEnabled ? .green : .secondary)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(source.isEnabled ? Color.primary : Color.secondary)
                             }
                         }
+                        .frame(minHeight: 44)
                         .swipeActions {
                             if !source.isBuiltIn {
                                 Button(role: .destructive) {
@@ -160,9 +169,12 @@ public struct SettingsView: View {
                     }
 
                     Button("Export Library Backup (JSON)") {
-                        if let data = try? store.exportBackupData() {
+                        do {
+                            let data = try store.exportBackupData()
                             backupDocument = BackupDocument(data: data)
                             showExporter = true
+                        } catch {
+                            statusMessage = "Export failed: \(error.localizedDescription)"
                         }
                     }
 
@@ -172,7 +184,7 @@ public struct SettingsView: View {
 
                     if let statusMessage {
                         Text(statusMessage)
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -182,22 +194,23 @@ public struct SettingsView: View {
                         ForEach(autoBackups, id: \.self) { url in
                             Button {
                                 Task {
-                                    if let data = try? Data(contentsOf: url) {
-                                        do {
-                                            statusMessage = try await store.importAnyBackupData(data)
-                                        } catch {
-                                            statusMessage = "Restore failed: \(error.localizedDescription)"
-                                        }
+                                    do {
+                                        let data = try Data(contentsOf: url)
+                                        statusMessage = try await store.importAnyBackupData(data)
+                                    } catch {
+                                        statusMessage = "Restore failed: \(error.localizedDescription)"
                                     }
                                 }
                             } label: {
                                 HStack {
                                     Text(url.lastPathComponent)
-                                        .font(.caption)
+                                        .font(.footnote)
+                                        .lineLimit(1)
                                     Spacer()
                                     Text("Restore")
-                                        .font(.caption.weight(.semibold))
+                                        .font(.footnote.weight(.semibold))
                                 }
+                                .frame(minHeight: 44)
                             }
                         }
                     }
@@ -241,8 +254,9 @@ public struct SettingsView: View {
                     .disabled(isConnectingSuwayomi)
                     if let suwayomiStatus {
                         Text(suwayomiStatus)
-                            .font(.caption)
-                            .foregroundStyle(suwayomi.isConnected ? .green : .red)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(suwayomi.isConnected ? Color.primary : Color.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -256,6 +270,9 @@ public struct SettingsView: View {
             .navigationTitle("More")
             .onAppear {
                 autoBackups = store.listAutoBackups()
+            }
+            .sheet(isPresented: $showAddCustomSiteSheet) {
+                AddCustomSiteSheet()
             }
             .fileExporter(
                 isPresented: $showExporter,
@@ -274,15 +291,16 @@ public struct SettingsView: View {
                 if case .success(let url) = result,
                    url.startAccessingSecurityScopedResource() {
                     defer { url.stopAccessingSecurityScopedResource() }
-                    if let data = try? Data(contentsOf: url) {
-                        Task {
-                            do {
-                                statusMessage = try await store.importAnyBackupData(data)
-                            } catch {
-                                statusMessage = "Import failed: \(error.localizedDescription)"
-                            }
+                    Task {
+                        do {
+                            let data = try Data(contentsOf: url)
+                            statusMessage = try await store.importAnyBackupData(data)
+                        } catch {
+                            statusMessage = "Import failed: \(error.localizedDescription)"
                         }
                     }
+                } else if case .failure(let error) = result {
+                    statusMessage = "Import failed: \(error.localizedDescription)"
                 }
             }
         }

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Observation
 
 public enum ReadingMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case rtl = "Right to Left (Manga)"
@@ -213,6 +214,7 @@ public struct ExtensionFilterSchema: Codable, Sendable {
     public var tags: [String]?
     public var artists: [String]?
     public var groups: [String]?
+    public var parodies: [String]?
     
     /// Whether the extension supports exclude tags/genres
     public var supportsExcludeTags: Bool = false
@@ -222,6 +224,8 @@ public struct ExtensionFilterSchema: Codable, Sendable {
     public var supportsArtistAutocomplete: Bool = false
     /// Whether the extension supports group autocomplete
     public var supportsGroupAutocomplete: Bool = false
+    /// Whether the extension supports parody autocomplete
+    public var supportsParodyAutocomplete: Bool = false
     /// Whether the extension supports min pages filter
     public var supportsMinPagesFilter: Bool = false
     /// Whether the extension supports min chapters filter
@@ -274,10 +278,12 @@ public struct ExtensionFilterSchema: Codable, Sendable {
         tags: [String]? = nil,
         artists: [String]? = nil,
         groups: [String]? = nil,
+        parodies: [String]? = nil,
         supportsExcludeTags: Bool = false,
         supportsTagAutocomplete: Bool = false,
         supportsArtistAutocomplete: Bool = false,
         supportsGroupAutocomplete: Bool = false,
+        supportsParodyAutocomplete: Bool = false,
         supportsMinPagesFilter: Bool = false,
         supportsChaptersFilter: Bool = false,
         isDoujinshiSource: Bool = false,
@@ -295,10 +301,12 @@ public struct ExtensionFilterSchema: Codable, Sendable {
         self.tags = tags
         self.artists = artists
         self.groups = groups
+        self.parodies = parodies
         self.supportsExcludeTags = supportsExcludeTags
         self.supportsTagAutocomplete = supportsTagAutocomplete
         self.supportsArtistAutocomplete = supportsArtistAutocomplete
         self.supportsGroupAutocomplete = supportsGroupAutocomplete
+        self.supportsParodyAutocomplete = supportsParodyAutocomplete
         self.supportsMinPagesFilter = supportsMinPagesFilter
         self.supportsChaptersFilter = supportsChaptersFilter
         self.isDoujinshiSource = isDoujinshiSource
@@ -319,10 +327,12 @@ public struct ExtensionFilterSchema: Codable, Sendable {
         self.tags = try c.decodeIfPresent([String].self, forKey: .tags)
         self.artists = try c.decodeIfPresent([String].self, forKey: .artists)
         self.groups = try c.decodeIfPresent([String].self, forKey: .groups)
+        self.parodies = try c.decodeIfPresent([String].self, forKey: .parodies)
         self.supportsExcludeTags = try c.decodeIfPresent(Bool.self, forKey: .supportsExcludeTags) ?? false
         self.supportsTagAutocomplete = try c.decodeIfPresent(Bool.self, forKey: .supportsTagAutocomplete) ?? false
         self.supportsArtistAutocomplete = try c.decodeIfPresent(Bool.self, forKey: .supportsArtistAutocomplete) ?? false
         self.supportsGroupAutocomplete = try c.decodeIfPresent(Bool.self, forKey: .supportsGroupAutocomplete) ?? false
+        self.supportsParodyAutocomplete = try c.decodeIfPresent(Bool.self, forKey: .supportsParodyAutocomplete) ?? false
         self.supportsMinPagesFilter = try c.decodeIfPresent(Bool.self, forKey: .supportsMinPagesFilter) ?? false
         self.supportsChaptersFilter = try c.decodeIfPresent(Bool.self, forKey: .supportsChaptersFilter) ?? false
         self.isDoujinshiSource = try c.decodeIfPresent(Bool.self, forKey: .isDoujinshiSource) ?? false
@@ -333,9 +343,9 @@ public struct ExtensionFilterSchema: Codable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case genres, themes, types, statuses, sorts, languages, popularWindows
-        case tags, artists, groups
+        case tags, artists, groups, parodies
         case supportsExcludeTags, supportsTagAutocomplete, supportsArtistAutocomplete
-        case supportsGroupAutocomplete, supportsMinPagesFilter, supportsChaptersFilter
+        case supportsGroupAutocomplete, supportsParodyAutocomplete, supportsMinPagesFilter, supportsChaptersFilter
         case isDoujinshiSource, maxTags, maxArtists, maxGroups
     }
 }
@@ -391,13 +401,14 @@ public final class ScrollPositionTracker: ObservableObject {
 
 // MARK: - Feed Cache
 
-public final class FeedCache: ObservableObject {
-    @Published private(set) var key: String = ""
-    @Published private(set) var results: [Manga] = []
-    @Published private(set) var currentPage: Int = 1
-    @Published private(set) var hasMorePages: Bool = true
-    private var lastScrollOffset: CGFloat = 0
-    private var lastMangaId: String?
+@Observable
+public final class FeedCache {
+    public private(set) var key: String = ""
+    public private(set) var results: [Manga] = []
+    public private(set) var currentPage: Int = 1
+    public private(set) var hasMorePages: Bool = true
+    @ObservationIgnored private var lastScrollOffset: CGFloat = 0
+    @ObservationIgnored private var lastMangaId: String?
 
     public init() {}
     
@@ -448,6 +459,11 @@ public struct Manga: Identifiable, Codable, Hashable, Sendable {
     public var status: String?
     public var summary: String?
     public var genres: [String]
+    public var themes: [String]
+    public var tags: [String]
+    public var artists: [String]
+    public var groups: [String]
+    public var parodies: [String]
     public var inLibrary: Bool
     public var categories: [String]
     public var preferredReadingMode: ReadingMode?
@@ -466,6 +482,11 @@ public struct Manga: Identifiable, Codable, Hashable, Sendable {
         status: String? = nil,
         summary: String? = nil,
         genres: [String] = [],
+        themes: [String] = [],
+        tags: [String] = [],
+        artists: [String] = [],
+        groups: [String] = [],
+        parodies: [String] = [],
         inLibrary: Bool = false,
         categories: [String] = [],
         preferredReadingMode: ReadingMode? = nil,
@@ -483,6 +504,11 @@ public struct Manga: Identifiable, Codable, Hashable, Sendable {
         self.status = status
         self.summary = summary
         self.genres = genres
+        self.themes = themes
+        self.tags = tags
+        self.artists = artists
+        self.groups = groups
+        self.parodies = parodies
         self.inLibrary = inLibrary
         self.categories = categories
         self.preferredReadingMode = preferredReadingMode
@@ -491,6 +517,38 @@ public struct Manga: Identifiable, Codable, Hashable, Sendable {
         self.dateAdded = dateAdded
         self.aniListId = aniListId
         self.malId = malId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, sourceId, title, coverURL, author, status, summary
+        case genres, themes, tags, artists, groups, parodies
+        case inLibrary, categories, preferredReadingMode, lastReadChapterId, lastReadAt
+        case dateAdded, aniListId, malId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.sourceId = try c.decode(String.self, forKey: .sourceId)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.coverURL = try c.decodeIfPresent(String.self, forKey: .coverURL)
+        self.author = try c.decodeIfPresent(String.self, forKey: .author)
+        self.status = try c.decodeIfPresent(String.self, forKey: .status)
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        self.genres = try c.decodeIfPresent([String].self, forKey: .genres) ?? []
+        self.themes = try c.decodeIfPresent([String].self, forKey: .themes) ?? []
+        self.tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        self.artists = try c.decodeIfPresent([String].self, forKey: .artists) ?? []
+        self.groups = try c.decodeIfPresent([String].self, forKey: .groups) ?? []
+        self.parodies = try c.decodeIfPresent([String].self, forKey: .parodies) ?? []
+        self.inLibrary = try c.decodeIfPresent(Bool.self, forKey: .inLibrary) ?? false
+        self.categories = try c.decodeIfPresent([String].self, forKey: .categories) ?? []
+        self.preferredReadingMode = try c.decodeIfPresent(ReadingMode.self, forKey: .preferredReadingMode)
+        self.lastReadChapterId = try c.decodeIfPresent(String.self, forKey: .lastReadChapterId)
+        self.lastReadAt = try c.decodeIfPresent(Date.self, forKey: .lastReadAt)
+        self.dateAdded = try c.decodeIfPresent(Date.self, forKey: .dateAdded)
+        self.aniListId = try c.decodeIfPresent(Int.self, forKey: .aniListId)
+        self.malId = try c.decodeIfPresent(Int.self, forKey: .malId)
     }
 
     /// Composite key so the same manga ID across different sources never collides.
@@ -536,6 +594,27 @@ public struct Chapter: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+public extension Array where Element == Chapter {
+    /// Canonical newest-first chapter ordering used by detail, updates, and reader navigation.
+    func sortedForReading() -> [Chapter] {
+        sorted { lhs, rhs in
+            if lhs.chapterNumber != rhs.chapterNumber {
+                return lhs.chapterNumber > rhs.chapterNumber
+            }
+            let lhsUpload = lhs.uploadedAt ?? ""
+            let rhsUpload = rhs.uploadedAt ?? ""
+            if lhsUpload != rhsUpload {
+                return lhsUpload > rhsUpload
+            }
+            let titleOrder = lhs.title.localizedStandardCompare(rhs.title)
+            if titleOrder != .orderedSame {
+                return titleOrder == .orderedAscending
+            }
+            return lhs.id < rhs.id
+        }
+    }
+}
+
 // MARK: - Filter Suggestions
 
 /// Represents a live filter suggestion from site autocomplete or local matching
@@ -574,6 +653,7 @@ public struct FilterSelection: Codable, Hashable, Sendable {
     public var excludedGenres: [String] = []
     public var themes: [String] = []
     public var excludedThemes: [String] = []
+    public var parodies: [String] = []
     public var types: [String] = ["All"]  // Multiple types supported
     
     // Status and sorting
@@ -606,6 +686,18 @@ public struct FilterSelection: Codable, Hashable, Sendable {
         get { parseCSV(excludeTags) }
         set { excludeTags = newValue.joined(separator: ", ") }
     }
+
+    /// Included artists as array (bridges the JS-compatible `artist` string).
+    public var artists: [String] {
+        get { parseCSV(artist) }
+        set { artist = newValue.joined(separator: ", ") }
+    }
+
+    /// Included groups/circles as array (bridges the JS-compatible `group` string).
+    public var groups: [String] {
+        get { parseCSV(group) }
+        set { group = newValue.joined(separator: ", ") }
+    }
     
     // MARK: - Initialization
     
@@ -614,6 +706,7 @@ public struct FilterSelection: Codable, Hashable, Sendable {
         excludedGenres: [String] = [],
         themes: [String] = [],
         excludedThemes: [String] = [],
+        parodies: [String] = [],
         types: [String] = ["All"],
         status: String = "Any",
         sort: String = "Popular",
@@ -630,6 +723,7 @@ public struct FilterSelection: Codable, Hashable, Sendable {
         self.excludedGenres = excludedGenres
         self.themes = themes
         self.excludedThemes = excludedThemes
+        self.parodies = parodies
         self.types = types
         self.status = status
         self.sort = sort
@@ -641,6 +735,33 @@ public struct FilterSelection: Codable, Hashable, Sendable {
         self.group = group
         self.minPages = minPages
         self.minChapters = minChapters
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case genres, excludedGenres, themes, excludedThemes, parodies, types
+        case status, sort, popularWindow, language
+        case tags, excludeTags, artist, group
+        case minPages, minChapters
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.genres = try c.decodeIfPresent([String].self, forKey: .genres) ?? []
+        self.excludedGenres = try c.decodeIfPresent([String].self, forKey: .excludedGenres) ?? []
+        self.themes = try c.decodeIfPresent([String].self, forKey: .themes) ?? []
+        self.excludedThemes = try c.decodeIfPresent([String].self, forKey: .excludedThemes) ?? []
+        self.parodies = try c.decodeIfPresent([String].self, forKey: .parodies) ?? []
+        self.types = try c.decodeIfPresent([String].self, forKey: .types) ?? ["All"]
+        self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? "Any"
+        self.sort = try c.decodeIfPresent(String.self, forKey: .sort) ?? "Popular"
+        self.popularWindow = try c.decodeIfPresent(String.self, forKey: .popularWindow) ?? "All-Time"
+        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "English"
+        self.tags = try c.decodeIfPresent(String.self, forKey: .tags) ?? ""
+        self.excludeTags = try c.decodeIfPresent(String.self, forKey: .excludeTags) ?? ""
+        self.artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        self.group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
+        self.minPages = try c.decodeIfPresent(Int.self, forKey: .minPages) ?? 0
+        self.minChapters = try c.decodeIfPresent(Int.self, forKey: .minChapters) ?? 0
     }
     
     // MARK: - Utility Methods
@@ -656,6 +777,7 @@ public struct FilterSelection: Codable, Hashable, Sendable {
             && excludedGenres.isEmpty
             && themes.isEmpty
             && excludedThemes.isEmpty
+            && parodies.isEmpty
             && (types.isEmpty || types == ["All"])
             && status == "Any"
             && sort == "Popular"

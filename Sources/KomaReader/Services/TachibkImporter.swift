@@ -61,7 +61,7 @@ public enum TachibkImporter {
 
         for rm in rawMangas {
             let sourceName = sourceNames[rm.sourceId] ?? ""
-            let mappedSourceId = mapSourceId(sourceName: sourceName, url: rm.url)
+            let mappedSourceId = mapSourceId(sourceName: sourceName, url: rm.url, rawSourceId: rm.sourceId)
             let mangaId = normalizeMangaId(rm.url, mappedSourceId: mappedSourceId, rawSourceId: rm.sourceId)
             let mappedCats = rm.categories.compactMap { categoryIndexToId[$0] }
 
@@ -101,7 +101,7 @@ public enum TachibkImporter {
 
     // MARK: - Source & ID Mapping
 
-    private static func mapSourceId(sourceName: String, url: String) -> String {
+    private static func mapSourceId(sourceName: String, url: String, rawSourceId: Int64) -> String {
         let lowerName = sourceName.lowercased()
         let lowerURL = url.lowercased()
         if lowerName.contains("mangadex") || lowerURL.contains("/manga/") && lowerURL.count == 43 {
@@ -119,7 +119,10 @@ public enum TachibkImporter {
         if lowerName.contains("mangapill") || lowerURL.contains("mangapill") {
             return BuiltInExtensions.mangaPill.id
         }
-        return BuiltInExtensions.mangaDex.id
+        if let host = URL(string: url)?.host?.lowercased(), !host.isEmpty {
+            return "unmapped.\(host)"
+        }
+        return "unmapped.source.\(rawSourceId)"
     }
 
     private static func normalizeMangaId(_ url: String, mappedSourceId: String, rawSourceId: Int64) -> String {
@@ -203,8 +206,8 @@ public enum TachibkImporter {
             switch field.number {
             case 1: if case .lengthDelimited(let d) = field.value { ch.url = String(data: d, encoding: .utf8) ?? "" }
             case 2: if case .lengthDelimited(let d) = field.value { ch.name = String(data: d, encoding: .utf8) ?? "" }
-            case 5: if case .varint(let v) = field.value { ch.lastPageRead = Int64(bitPattern: v) }
-            case 7: if case .varint(let v) = field.value { ch.read = (v != 0) }
+            case 4: if case .varint(let v) = field.value { ch.read = (v != 0) }
+            case 6: if case .varint(let v) = field.value { ch.lastPageRead = Int64(bitPattern: v) }
             default: break
             }
         }

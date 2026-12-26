@@ -7,6 +7,7 @@ public struct MangaDetailView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var activeChapter: Chapter?
+    @State private var filterSchema: ExtensionFilterSchema?
 
     @State private var showCategoriesSheet = false
     @State private var showTrackerSheet = false
@@ -87,6 +88,16 @@ public struct MangaDetailView: View {
         return chapters.last(where: { !store.isChapterRead($0) }) ?? chapters.last
     }
 
+    private var showsGenreTagMetadata: Bool {
+        guard let schema = filterSchema else { return false }
+        return schema.tags != nil || schema.genres != nil || schema.themes != nil
+    }
+
+    private var showsParodyMetadata: Bool {
+        guard let schema = filterSchema else { return false }
+        return schema.parodies != nil || schema.supportsParodyAutocomplete
+    }
+
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -95,7 +106,7 @@ public struct MangaDetailView: View {
                     .padding(.horizontal)
 
                 if let summary = manga.summary, !summary.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 0) {
                         Text(summary)
                             .font(.footnote)
                             .lineSpacing(4)
@@ -107,14 +118,16 @@ public struct MangaDetailView: View {
                             }
                         }
                         .font(.caption.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .padding(.horizontal)
                 }
 
-                if !manga.genres.isEmpty {
+                if showsGenreTagMetadata && !manga.genres.isEmpty {
                     let uniqueTags = Array(NSOrderedSet(array: manga.genres.map { Self.stripTrailingTagCount($0) }.filter { !$0.isEmpty }).compactMap { $0 as? String })
                     let visibleTags = isTagsExpanded ? uniqueTags : Array(uniqueTags.prefix(12))
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Genres & Tags")
                                 .font(.caption.weight(.semibold))
@@ -126,10 +139,12 @@ public struct MangaDetailView: View {
                                         isTagsExpanded.toggle()
                                     }
                                 }
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                         }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], alignment: .leading, spacing: 6) {
+                        TagFlowLayout(spacing: 6, lineSpacing: 0) {
                             ForEach(visibleTags, id: \.self) { tag in
                                 let baseURL = store.sources.first(where: { $0.id == manga.sourceId })?.baseURL ?? ""
                                 NavigationLink {
@@ -140,21 +155,48 @@ public struct MangaDetailView: View {
                                         initialFilter: FilterSelection(tags: tag)
                                     )
                                 } label: {
-                                    Text(tag)
-                                        .font(.caption2.weight(.medium))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
-                                        .frame(maxWidth: .infinity)
-                                        .background(.secondary.opacity(0.14), in: Capsule())
-                                        .foregroundStyle(.primary)
+                                    metadataChipLabel(tag)
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal)
+                }
+
+                if showsParodyMetadata && !manga.parodies.isEmpty {
+                    let uniqueParodies = Array(NSOrderedSet(array: manga.parodies.map { Self.stripTrailingTagCount($0) }.filter { !$0.isEmpty }).compactMap { $0 as? String })
+                    if !uniqueParodies.isEmpty {
+                        let supportsParodyFilter = filterSchema.map { $0.parodies != nil || $0.supportsParodyAutocomplete } ?? false
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Parodies")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TagFlowLayout(spacing: 6, lineSpacing: 0) {
+                                ForEach(uniqueParodies, id: \.self) { parody in
+                                    if supportsParodyFilter {
+                                        let baseURL = store.sources.first(where: { $0.id == manga.sourceId })?.baseURL ?? ""
+                                        NavigationLink {
+                                            SourceFeedView(
+                                                sourceId: manga.sourceId,
+                                                sourceName: sourceDisplayName,
+                                                baseURL: baseURL,
+                                                initialFilter: FilterSelection(parodies: [parody])
+                                            )
+                                        } label: {
+                                            metadataChipLabel(parody, systemImage: "theatermasks.fill", tint: .pink)
+                                        }
+                                        .buttonStyle(.plain)
+                                    } else {
+                                        metadataChipLabel(parody, systemImage: "theatermasks.fill", tint: .pink)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.horizontal)
+                    }
                 }
 
                 chapterSection
@@ -219,9 +261,12 @@ public struct MangaDetailView: View {
                         }
                     }
                     .font(.caption.weight(.bold))
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 8)
+                    .contentShape(Rectangle())
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.vertical, 4)
                 .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .shadow(radius: 8)
                 .padding()
@@ -300,8 +345,11 @@ public struct MangaDetailView: View {
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Browse more by artist \(author)")
                     }
 
                     if let groupName = chapters.compactMap({ $0.scanlator }).first(where: {
@@ -322,8 +370,11 @@ public struct MangaDetailView: View {
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Browse more by group \(cleanGroup)")
                     }
 
                     HStack(spacing: 6) {
@@ -333,7 +384,7 @@ public struct MangaDetailView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(.blue.opacity(0.16), in: Capsule())
-                                .foregroundStyle(.blue)
+                                .foregroundStyle(.primary)
                         }
 
                         Text(sourceDisplayName)
@@ -342,6 +393,7 @@ public struct MangaDetailView: View {
                             .padding(.vertical, 3)
                             .background(.secondary.opacity(0.16), in: Capsule())
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -364,8 +416,8 @@ public struct MangaDetailView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.vertical, 2)
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -468,7 +520,10 @@ public struct MangaDetailView: View {
                         .font(.subheadline.weight(.semibold))
                         .padding(6)
                         .background(.secondary.opacity(0.12), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel(sortDescending ? "Sort oldest first" : "Sort newest first")
             }
             .padding(.horizontal)
 
@@ -489,15 +544,30 @@ public struct MangaDetailView: View {
                         Task { await loadDetails() }
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .frame(minHeight: 44)
                 }
                 .frame(maxWidth: .infinity)
                 .padding()
             } else if displayedChapters.isEmpty {
-                Text("No chapters match the current filter.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal)
+                if chapters.isEmpty {
+                    VStack(spacing: 10) {
+                        Text("No chapters found for this title.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button("Retry") {
+                            Task { await loadDetails() }
+                        }
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: 44)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                } else {
+                    Text("No chapters match the current filter.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal)
+                }
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(displayedChapters) { chapter in
@@ -562,7 +632,7 @@ public struct MangaDetailView: View {
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Color.blue.opacity(0.12), in: Capsule())
-                                .foregroundStyle(.blue)
+                                .foregroundStyle(.primary)
                         }
                     }
                     .lineLimit(1)
@@ -583,7 +653,8 @@ public struct MangaDetailView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                             .font(.body)
-                            .padding(4)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                 } else if let activeDL = DownloadManager.shared.activeDownloadItem(for: chapter) {
                     Button {
@@ -592,9 +663,11 @@ public struct MangaDetailView: View {
                         ProgressView(value: activeDL.progress)
                             .progressViewStyle(.circular)
                             .controlSize(.small)
-                            .padding(4)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Cancel download for \(chapter.title)")
                 } else {
                     Button {
                         DownloadManager.shared.enqueue(mangaTitle: manga.title, chapters: [chapter])
@@ -602,9 +675,11 @@ public struct MangaDetailView: View {
                         Image(systemName: "arrow.down.circle")
                             .foregroundStyle(.secondary)
                             .font(.body)
-                            .padding(4)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Download \(chapter.title)")
                 }
             }
             .padding(.horizontal)
@@ -646,9 +721,9 @@ public struct MangaDetailView: View {
     private static func stripTrailingTagCount(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        // Remove trailing counts like "12345", "45K", "(12.3K)", "1,234"
+        // Remove trailing counts like "12345", "45K", "(12.3K)", "1,234" while preserving "Persona 5"
         let cleaned = trimmed.replacingOccurrences(
-            of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#,
+            of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]|\d[\d,.]*\d)\s*$"#,
             with: "",
             options: .regularExpression
         )
@@ -726,6 +801,8 @@ public struct MangaDetailView: View {
                 selectedChapterIds.removeAll()
             } label: {
                 Label("Read", systemImage: "checkmark")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             Button {
                 for ch in chapters where selectedChapterIds.contains(ch.id) {
@@ -735,6 +812,8 @@ public struct MangaDetailView: View {
                 selectedChapterIds.removeAll()
             } label: {
                 Label("Unread", systemImage: "eye.slash")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             Button {
                 let batch = chapters.filter { selectedChapterIds.contains($0.id) }
@@ -743,6 +822,8 @@ public struct MangaDetailView: View {
                 selectedChapterIds.removeAll()
             } label: {
                 Label("Download", systemImage: "arrow.down")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             Button(role: .destructive) {
                 for ch in chapters where selectedChapterIds.contains(ch.id) {
@@ -752,14 +833,42 @@ public struct MangaDetailView: View {
                 selectedChapterIds.removeAll()
             } label: {
                 Label("Delete DL", systemImage: "trash")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
         }
         .font(.caption.weight(.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(minHeight: 44)
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.vertical, 6)
         .background(.ultraThickMaterial, in: Capsule())
         .shadow(radius: 10)
         .padding()
+    }
+
+    // MARK: - Metadata Chip
+
+    private func metadataChipLabel(_ text: String, systemImage: String? = nil, tint: Color = .secondary) -> some View {
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(tint)
+            }
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.secondary.opacity(0.14), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.18), lineWidth: 0.5))
+        .foregroundStyle(.primary)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     // MARK: - Loading
@@ -783,10 +892,13 @@ public struct MangaDetailView: View {
             return
         }
         do {
+            async let schemaTask = ExtensionEngine.shared.getFilterSchema(sourceId: manga.sourceId)
             async let detailTask: Manga? = try? ExtensionEngine.shared.getMangaDetails(sourceId: manga.sourceId, mangaId: manga.id)
             async let chaptersTask = ExtensionEngine.shared.getChapters(sourceId: manga.sourceId, mangaId: manga.id)
+            let schema = await schemaTask
             let maybeDetailed = await detailTask
             let chs = try await chaptersTask
+            self.filterSchema = schema
             if var detailed = maybeDetailed {
                 if (detailed.coverURL ?? "").isEmpty {
                     detailed.coverURL = self.manga.coverURL
@@ -803,7 +915,7 @@ public struct MangaDetailView: View {
             } else {
                 store.updateUnreadCount(for: self.manga, chapters: chs)
             }
-            self.chapters = chs
+            self.chapters = chs.sortedForReading()
         } catch {
             self.errorMessage = error.localizedDescription
         }
@@ -825,6 +937,49 @@ public struct MangaDetailView: View {
     }
 }
 
+private struct TagFlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            maxRowWidth = max(maxRowWidth, x - spacing)
+        }
+        return CGSize(width: proposal.width ?? maxRowWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            if x > bounds.minX && x + size.width > bounds.minX + maxWidth {
+                x = bounds.minX
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 private struct ActionPillButton: View {
     let title: String
     let systemImage: String
@@ -836,15 +991,16 @@ private struct ActionPillButton: View {
             VStack(spacing: 4) {
                 Image(systemName: systemImage)
                     .font(.subheadline)
+                    .foregroundStyle(isActive ? Color.accentColor : Color.primary)
                 Text(title)
                     .font(.caption2.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .background(isActive ? Color.blue.opacity(0.16) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-            .foregroundStyle(isActive ? .blue : .primary)
         }
         .buttonStyle(.plain)
     }

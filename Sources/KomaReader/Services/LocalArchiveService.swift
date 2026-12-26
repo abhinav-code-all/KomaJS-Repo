@@ -1,5 +1,6 @@
 import Foundation
 import Compression
+import ImageIO
 
 /// Pure-Swift `.cbz` / `.zip` archive extractor using Apple's `Compression` framework.
 /// Reads the central directory so data-descriptor entries and Zip64 archives work.
@@ -13,6 +14,10 @@ public enum LocalArchiveService {
     private static let zip64EndOfCentralDirectorySignature: UInt32 = 0x06064B50
     private static let zip64ExtraFieldID: UInt16 = 0x0001
     private static let maxImageSize = 256 * 1024 * 1024
+    private static let maxTotalUncompressedSize: UInt64 = 512 * 1024 * 1024
+    private static let maxPageCount = 5_000
+    private static let maxImageDimension: Double = 65_535
+    private static let maxImagePixels: Double = 100_000_000
 
     public static func importCBZ(from fileURL: URL) throws -> (manga: Manga, chapter: Chapter, pages: [MangaPage]) {
         let data = try Data(contentsOf: fileURL)
@@ -20,10 +25,7 @@ public enum LocalArchiveService {
         let mangaId = UUID().uuidString
         let chapterId = "\(mangaId)-ch1"
 
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let destDir = docs
-            .appendingPathComponent("KomaReader/LocalArchives", isDirectory: true)
-            .appendingPathComponent(mangaId, isDirectory: true)
+        let destDir = localArchivesRoot().appendingPathComponent(mangaId, isDirectory: true)
         try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
 
         let entries = try extractImages(from: data)
@@ -33,12 +35,14 @@ public enum LocalArchiveService {
         var coverPath: String?
 
         for (idx, entry) in entries.enumerated() {
-            let outURL = destDir.appendingPathComponent(String(format: "%04d.img", idx))
+            let fileName = String(format: "%04d.img", idx)
+            let outURL = destDir.appendingPathComponent(fileName)
             try entry.data.write(to: outURL, options: .atomic)
+            let relativePath = "KomaReader/LocalArchives/\(mangaId)/\(fileName)"
             if idx == 0 {
-                coverPath = outURL.absoluteString
+                coverPath = relativePath
             }
-            pages.append(MangaPage(index: idx, imageURL: outURL.absoluteString, headers: nil))
+            pages.append(MangaPage(index: idx, imageURL: relativePath, headers: nil))
         }
 
         let pagesJSON = destDir.appendingPathComponent("pages.json")
@@ -68,13 +72,50 @@ public enum LocalArchiveService {
     }
 
     public static func loadLocalPages(mangaId: String) -> [MangaPage]? {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let pagesJSON = docs
-            .appendingPathComponent("KomaReader/LocalArchives", isDirectory: true)
+        guard !mangaId.isEmpty,
+              mangaId != ".",
+              mangaId != "..",
+              !mangaId.contains("/"),
+              !mangaId.contains("\\") else { return nil }
+        let pagesJSON = localArchivesRoot()
             .appendingPathComponent(mangaId, isDirectory: true)
             .appendingPathComponent("pages.json")
         guard let data = try? Data(contentsOf: pagesJSON) else { return nil }
         return try? JSONDecoder().decode([MangaPage].self, from: data)
+    }
+
+    /// Resolves relative stored paths and legacy absolute `file://` URLs against the current sandbox.
+    public static func resolveStoredPath(_ storedPath: String) -> URL? {
+        guard !storedPath.isEmpty else { return nil }
+        let fm = FileManager.default
+        let archivesRoot = localArchivesRoot()
+        var rootPath = archivesRoot.standardizedFileURL.path
+        if !rootPath.hasSuffix("/") { rootPath += "/" }
+
+        if storedPath.hasPrefix("file://") {
+            let legacyURL = URL(string: storedPath)
+            let legacyPath = legacyURL?.path ?? storedPath.removingPercentEncoding ?? storedPath
+            let marker = "/KomaReader/LocalArchives/"
+            guard let range = legacyPath.range(of: marker) else { return nil }
+            let suffix = String(legacyPath[range.upperBound...])
+            let rebuilt = URL(fileURLWithPath: rootPath + suffix).standardizedFileURL
+            guard rebuilt.path.hasPrefix(rootPath), fm.fileExists(atPath: rebuilt.path) else { return nil }
+            return rebuilt
+        }
+
+        let relative = storedPath.hasPrefix("/") ? String(storedPath.dropFirst()) : storedPath
+        let docs = documentsDirectory()
+        let candidate = URL(fileURLWithPath: docs.path + "/" + relative).standardizedFileURL
+        guard candidate.path.hasPrefix(rootPath), fm.fileExists(atPath: candidate.path) else { return nil }
+        return candidate
+    }
+
+    private static func documentsDirectory() -> URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+    }
+
+    private static func localArchivesRoot() -> URL {
+        documentsDirectory().appendingPathComponent("KomaReader/LocalArchives", isDirectory: true)
     }
 
     // MARK: - ZIP Central-Directory Reader
@@ -107,8 +148,10 @@ public enum LocalArchiveService {
         let imageExts = Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic"])
         var results: [ZipEntry] = []
         var cursor = centralStart
+        var totalUncompressedBytes: UInt64 = 0
 
         for _ in 0..<Int(directory.entryCount) {
+            guard results.count < maxPageCount else { break }
             guard cursor <= centralEnd - 46,
                   readUInt32(zipData, at: cursor) == centralDirectorySignature,
                   let flags = readUInt16(zipData, at: cursor + 8),
@@ -201,6 +244,12 @@ public enum LocalArchiveService {
                 continue
             }
 
+            let (projectedTotal, totalOverflow) = totalUncompressedBytes.addingReportingOverflow(uncompressedSize)
+            guard !totalOverflow, projectedTotal <= maxTotalUncompressedSize else {
+                continue
+            }
+            totalUncompressedBytes = projectedTotal
+
             let compressedRange = dataStart..<(dataStart + Int(compressedSize))
             let compressedData = zipData.subdata(in: compressedRange)
             let pageData: Data?
@@ -214,7 +263,7 @@ public enum LocalArchiveService {
                 pageData = nil
             }
 
-            if let pageData, !pageData.isEmpty {
+            if let pageData, !pageData.isEmpty, isWithinImageBudgets(pageData) {
                 results.append(ZipEntry(name: fileName, data: pageData))
             }
         }
@@ -342,6 +391,19 @@ public enum LocalArchiveService {
             cursor = valueEnd
         }
         return nil
+    }
+
+    private static func isWithinImageBudgets(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width > 0, height > 0 else {
+            return false
+        }
+        return width <= maxImageDimension
+            && height <= maxImageDimension
+            && width * height <= maxImagePixels
     }
 
     /// ZIP method 8 stores raw RFC 1951 DEFLATE data. COMPRESSION_ZLIB expects this raw form.

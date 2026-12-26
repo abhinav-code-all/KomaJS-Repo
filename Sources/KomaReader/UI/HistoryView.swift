@@ -41,16 +41,16 @@ public struct HistoryView: View {
                                                 Text("• Page \(savedPage + 1)")
                                             }
                                         }
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     Text("Resume")
-                                        .font(.caption.weight(.medium))
+                                        .font(.caption.weight(.semibold))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
-                                        .background(.blue.opacity(0.15), in: Capsule())
-                                        .foregroundStyle(.blue)
+                                        .background(Color.accentColor.opacity(0.18), in: Capsule())
+                                        .foregroundStyle(.primary)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -71,7 +71,7 @@ public struct HistoryView: View {
                 }
             }
             .fullScreenCover(item: $activeEntry) { entry in
-                ReaderView(manga: entry.manga, chapter: entry.chapter)
+                ReaderChaptersLoader(manga: entry.manga, chapter: entry.chapter)
             }
         }
     }
@@ -91,12 +91,20 @@ private struct HoldToClearButton: View {
                 .fill(Color.red.opacity(0.85))
                 .scaleEffect(x: progress, y: 1, anchor: .leading)
             Text(isPressing ? "Holding..." : "Hold to Clear")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(progress > 0.45 ? .white : .red)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(progress > 0.45 ? Color.white : Color.red)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+                .padding(.vertical, 6)
         }
         .fixedSize()
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Hold to clear reading history")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            onConfirm()
+        }
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in

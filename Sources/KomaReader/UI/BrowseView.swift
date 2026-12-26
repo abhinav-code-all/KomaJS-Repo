@@ -6,6 +6,7 @@ public struct BrowseView: View {
 
     @State private var activeTab: BrowseTab = .sources
     @State private var showAddRepoSheet = false
+    @State private var showAddCustomSiteSheet = false
     @State private var repoURLInput = ""
     @State private var repoStatus: String?
     @State private var parsedTachiyomiEntries: [TachiyomiRepoExtension] = []
@@ -14,6 +15,8 @@ public struct BrowseView: View {
     @State private var extFilterMode: ExtFilterMode = .all
     @State private var installingExtIds: Set<String> = []
     @State private var isRefreshingRepos = false
+    @State private var installError: String?
+    @State private var repoRefreshError: String?
 
     private enum ExtFilterMode: String, CaseIterable, Identifiable {
         case all = "All"
@@ -41,8 +44,9 @@ public struct BrowseView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .frame(minHeight: 44)
                 .padding(.horizontal)
-                .padding(.vertical, 8)
+                .padding(.vertical, 4)
 
                 switch activeTab {
                 case .sources:
@@ -61,6 +65,7 @@ public struct BrowseView: View {
                     } label: {
                         Image(systemName: "plus.circle")
                     }
+                    .accessibilityLabel("Add repository")
                 }
             }
             .navigationDestination(for: Manga.self) { manga in
@@ -72,32 +77,58 @@ public struct BrowseView: View {
             .sheet(isPresented: $showAddRepoSheet) {
                 addRepoSheet
             }
+            .sheet(isPresented: $showAddCustomSiteSheet) {
+                AddCustomSiteSheet()
+            }
+            .alert("Action Failed", isPresented: Binding(get: { installError != nil }, set: { if !$0 { installError = nil } })) {
+                Button("OK", role: .cancel) { installError = nil }
+            } message: {
+                Text(installError ?? "")
+            }
         }
     }
 
     // MARK: - Sources Tab
 
+    @ViewBuilder
     private var sourcesList: some View {
-        List {
-            let pinned = store.sources.filter { $0.isEnabled && store.pinnedSourceIds.contains($0.id) && (store.showNSFW || !$0.isNSFW) }
-            if !pinned.isEmpty {
-                Section("Pinned Sources") {
-                    ForEach(pinned) { src in
+        let visibleSources = store.sources.filter { $0.isEnabled && (store.showNSFW || !$0.isNSFW) }
+        let suwayomiSources = suwayomi.isConnected ? suwayomi.sources : []
+        if visibleSources.isEmpty && suwayomiSources.isEmpty {
+            ContentUnavailableView {
+                Label("No Sources Enabled", systemImage: "safari")
+            } description: {
+                Text(store.showNSFW
+                    ? "Enable at least one extension in Browse → Extensions to start browsing."
+                    : "Enable an extension in Browse → Extensions, or turn on Show NSFW in More → Reader to reveal 18+ sources.")
+            } actions: {
+                Button("Show Installed Extensions") {
+                    activeTab = .extensions
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else {
+            List {
+                let pinned = visibleSources.filter { store.pinnedSourceIds.contains($0.id) }
+                if !pinned.isEmpty {
+                    Section("Pinned Sources") {
+                        ForEach(pinned) { src in
+                            sourceRow(id: src.id, name: src.name.replacingOccurrences(of: " (Built-in)", with: ""), lang: src.language, iconURL: src.iconURL, baseURL: src.baseURL)
+                        }
+                    }
+                }
+
+                Section("Built-in & KomaJS Sources") {
+                    ForEach(visibleSources) { src in
                         sourceRow(id: src.id, name: src.name.replacingOccurrences(of: " (Built-in)", with: ""), lang: src.language, iconURL: src.iconURL, baseURL: src.baseURL)
                     }
                 }
-            }
 
-            Section("Built-in & KomaJS Sources") {
-                ForEach(store.sources.filter { $0.isEnabled && (store.showNSFW || !$0.isNSFW) }) { src in
-                    sourceRow(id: src.id, name: src.name.replacingOccurrences(of: " (Built-in)", with: ""), lang: src.language, iconURL: src.iconURL, baseURL: src.baseURL)
-                }
-            }
-
-            if suwayomi.isConnected && !suwayomi.sources.isEmpty {
-                Section("Suwayomi Server (\(suwayomi.sources.count))") {
-                    ForEach(suwayomi.sources) { src in
-                        sourceRow(id: src.prefixedId, name: src.name, lang: src.lang, iconURL: src.iconURL, baseURL: suwayomi.normalizedBaseURL)
+                if !suwayomiSources.isEmpty {
+                    Section("Suwayomi Server (\(suwayomiSources.count))") {
+                        ForEach(suwayomiSources) { src in
+                            sourceRow(id: src.prefixedId, name: src.name, lang: src.lang, iconURL: src.iconURL, baseURL: suwayomi.normalizedBaseURL)
+                        }
                     }
                 }
             }
@@ -124,9 +155,12 @@ public struct BrowseView: View {
                 } label: {
                     Image(systemName: store.pinnedSourceIds.contains(id) ? "pin.fill" : "pin")
                         .foregroundStyle(store.pinnedSourceIds.contains(id) ? .blue : .secondary)
-                        .font(.caption)
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(store.pinnedSourceIds.contains(id) ? "Unpin \(name)" : "Pin \(name)")
             }
         }
     }
@@ -134,7 +168,11 @@ public struct BrowseView: View {
     // MARK: - Extensions Tab
 
     private var extensionsList: some View {
-        List {
+        let allRepoSources = store.allAvailableRepoSources
+        let repoEntryById = Dictionary(allRepoSources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let installedById = Dictionary(store.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let availableSources = filteredAvailableRepoSources(from: allRepoSources, installedById: installedById)
+        return List {
             Section {
                 if store.savedRepos.isEmpty {
                     Text("No KomaJS repositories added yet. Tap + to add a repo.json or direct .js extension URL.")
@@ -151,7 +189,7 @@ public struct BrowseView: View {
                                     .foregroundStyle(.secondary)
                                 Text(repo.url)
                                     .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                             Spacer()
@@ -167,12 +205,13 @@ public struct BrowseView: View {
                     Button("Add Repository URL...") {
                         showAddRepoSheet = true
                     }
+                    .frame(minHeight: 44)
                     Spacer()
                     if !store.savedRepos.isEmpty {
                         Button {
                             Task {
                                 isRefreshingRepos = true
-                                await store.refreshAllRepos()
+                                repoRefreshError = await store.refreshAllRepos()
                                 isRefreshingRepos = false
                             }
                         } label: {
@@ -181,13 +220,52 @@ public struct BrowseView: View {
                             } else {
                                 Label("Refresh All", systemImage: "arrow.clockwise")
                                     .font(.caption.weight(.semibold))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Refresh all repositories")
                     }
                 }
             } header: {
                 Text("KomaJS Repositories (\(store.savedRepos.count))")
+            }
+
+            if let repoRefreshError {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Some repositories failed to refresh", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Text(repoRefreshError)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Button("Retry Refresh") {
+                            Task {
+                                isRefreshingRepos = true
+                                self.repoRefreshError = await store.refreshAllRepos()
+                                isRefreshingRepos = false
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .disabled(isRefreshingRepos)
+                    }
+                }
+            }
+
+            Section {
+                Button {
+                    showAddCustomSiteSheet = true
+                } label: {
+                    Label("Add Custom Site (Name + URL)", systemImage: "wand.and.stars")
+                }
+            } header: {
+                Text("Custom Site Builder")
+            } footer: {
+                Text("Enter a site name and URL; KomaReader probes the homepage, picks Madara / MangaStream / Generic HTML, smoke-tests it, and saves it with filter harvesting enabled.")
             }
 
             Section("Installed Extensions (\(store.sources.count))") {
@@ -203,18 +281,18 @@ public struct BrowseView: View {
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
                                 Text(src.isBuiltIn ? "Built-in" : "Repo")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .padding(.horizontal, 5)
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(src.isBuiltIn ? Color.blue.opacity(0.15) : Color.green.opacity(0.15), in: Capsule())
-                                    .foregroundStyle(src.isBuiltIn ? .blue : .green)
+                                    .foregroundStyle(.primary)
                                 if src.isNSFW {
                                     Text("18+")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .padding(.horizontal, 5)
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(Color.red.opacity(0.18), in: Capsule())
-                                        .foregroundStyle(.red)
+                                        .foregroundStyle(.primary)
                                 }
                             }
                             Text("\(src.language.uppercased()) • v\(src.version)")
@@ -222,11 +300,15 @@ public struct BrowseView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if let update = store.availableUpdate(for: src) {
+                        if let update = availableUpdate(for: src, in: repoEntryById) {
                             Button {
                                 Task {
                                     installingExtIds.insert(update.id)
-                                    try? await store.installOrUpdate(entry: update)
+                                    do {
+                                        try await store.installOrUpdate(entry: update)
+                                    } catch {
+                                        installError = "Couldn't update \(update.name): \(error.localizedDescription)"
+                                    }
                                     installingExtIds.remove(update.id)
                                 }
                             } label: {
@@ -237,7 +319,8 @@ public struct BrowseView: View {
                                 }
                             }
                             .buttonStyle(.borderedProminent)
-                            .controlSize(.mini)
+                            .controlSize(.small)
+                            .frame(minHeight: 44)
                         }
                         Toggle("", isOn: Binding(
                             get: { src.isEnabled },
@@ -249,6 +332,7 @@ public struct BrowseView: View {
                             }
                         ))
                         .labelsHidden()
+                        .accessibilityLabel("Enable \(src.name)")
                     }
                     .swipeActions(edge: .trailing) {
                         if !src.isBuiltIn {
@@ -260,8 +344,7 @@ public struct BrowseView: View {
                 }
             }
 
-            let availableSources = filteredAvailableRepoSources
-            if !store.allAvailableRepoSources.isEmpty {
+            if !allRepoSources.isEmpty {
                 Section("Available from Repos (\(availableSources.count))") {
                     TextField("Search repo extensions...", text: $extSearchText)
                         .textInputAutocapitalization(.never)
@@ -272,9 +355,16 @@ public struct BrowseView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .frame(minHeight: 44)
+
+                    if availableSources.isEmpty {
+                        Text("No repo extensions match your search or filter.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
                     ForEach(availableSources) { entry in
-                        let installed = store.sources.first(where: { $0.id == entry.id })
+                        let installed = installedById[entry.id]
                         let hasUpdate = installed.map { ExtensionVersion.isNewer(entry.version, than: $0.version) } ?? false
                         HStack(spacing: 10) {
                             AuthenticatedImage(urlString: entry.iconURL, sourceId: entry.id, fallbackTitle: entry.name)
@@ -287,11 +377,11 @@ public struct BrowseView: View {
                                         .font(.subheadline.weight(.medium))
                                     if entry.isNsfw {
                                         Text("18+")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .padding(.horizontal, 5)
+                                            .font(.caption2.weight(.bold))
+                                            .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
                                             .background(Color.red.opacity(0.18), in: Capsule())
-                                            .foregroundStyle(.red)
+                                            .foregroundStyle(.primary)
                                     }
                                 }
                                 Text("\(entry.language.uppercased()) • v\(entry.version)" + (entry.description.map { " • \($0)" } ?? ""))
@@ -306,25 +396,38 @@ public struct BrowseView: View {
                                 Button("Update") {
                                     Task {
                                         installingExtIds.insert(entry.id)
-                                        try? await store.installOrUpdate(entry: entry)
+                                        do {
+                                            try await store.installOrUpdate(entry: entry)
+                                        } catch {
+                                            installError = "Couldn't update \(entry.name): \(error.localizedDescription)"
+                                        }
                                         installingExtIds.remove(entry.id)
                                     }
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .controlSize(.mini)
+                                .controlSize(.small)
+                                .frame(minHeight: 44)
+                                .accessibilityLabel("Update \(entry.name)")
                             } else if installed != nil {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(.green)
+                                    .accessibilityLabel("\(entry.name) installed")
                             } else {
                                 Button("Install") {
                                     Task {
                                         installingExtIds.insert(entry.id)
-                                        try? await store.installOrUpdate(entry: entry)
+                                        do {
+                                            try await store.installOrUpdate(entry: entry)
+                                        } catch {
+                                            installError = "Couldn't install \(entry.name): \(error.localizedDescription)"
+                                        }
                                         installingExtIds.remove(entry.id)
                                     }
                                 }
                                 .buttonStyle(.bordered)
-                                .controlSize(.mini)
+                                .controlSize(.small)
+                                .frame(minHeight: 44)
+                                .accessibilityLabel("Install \(entry.name)")
                             }
                         }
                     }
@@ -353,19 +456,22 @@ public struct BrowseView: View {
                                         Task { try? await suwayomi.updateExtension(pkgName: ext.pkgName, update: true) }
                                     }
                                     .buttonStyle(.borderedProminent)
-                                    .controlSize(.mini)
+                                    .controlSize(.small)
+                                    .frame(minHeight: 44)
                                 } else if ext.isInstalled {
                                     Button("Uninstall", role: .destructive) {
                                         Task { try? await suwayomi.updateExtension(pkgName: ext.pkgName, uninstall: true) }
                                     }
                                     .buttonStyle(.bordered)
-                                    .controlSize(.mini)
+                                    .controlSize(.small)
+                                    .frame(minHeight: 44)
                                 } else {
                                     Button("Install") {
                                         Task { try? await suwayomi.updateExtension(pkgName: ext.pkgName, install: true) }
                                     }
                                     .buttonStyle(.borderedProminent)
-                                    .controlSize(.mini)
+                                    .controlSize(.small)
+                                    .frame(minHeight: 44)
                                 }
                             }
                         }
@@ -374,18 +480,21 @@ public struct BrowseView: View {
             }
         }
         .refreshable {
-            await store.refreshAllRepos()
+            repoRefreshError = await store.refreshAllRepos()
         }
     }
 
-    private var filteredAvailableRepoSources: [RepoSourceEntry] {
-        store.allAvailableRepoSources.filter { entry in
+    private func filteredAvailableRepoSources(
+        from all: [RepoSourceEntry],
+        installedById: [String: ExtensionSource]
+    ) -> [RepoSourceEntry] {
+        all.filter { entry in
             if !store.showNSFW && entry.isNsfw { return false }
             switch extFilterMode {
             case .all: break
             case .sfw: if entry.isNsfw { return false }
             case .nsfw: if !entry.isNsfw { return false }
-            case .notInstalled: if store.sources.contains(where: { $0.id == entry.id }) { return false }
+            case .notInstalled: if installedById[entry.id] != nil { return false }
             }
             let q = extSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if !q.isEmpty {
@@ -394,6 +503,15 @@ public struct BrowseView: View {
             }
             return true
         }
+    }
+
+    private func availableUpdate(
+        for source: ExtensionSource,
+        in repoEntryById: [String: RepoSourceEntry]
+    ) -> RepoSourceEntry? {
+        guard let entry = repoEntryById[source.id],
+              ExtensionVersion.isNewer(entry.version, than: source.version) else { return nil }
+        return entry
     }
 
     // MARK: - Add Repo Sheet
@@ -466,7 +584,11 @@ public struct BrowseView: View {
                 self.parsedTachiyomiEntries = entries
                 let names = matched.map { $0.name.replacingOccurrences(of: " (Built-in)", with: "") }.joined(separator: ", ")
                 if entries.isEmpty {
-                    repoStatus = "This is an Android (.apk) repo — iOS cannot run .apk binaries directly. All \(matched.count) KomaReader built-in native extensions are enabled and ready on-device (plus KomaJS .js repos are supported)."
+                    if matched.isEmpty {
+                        repoStatus = "Android (.apk) repo detected, but no readable sibling index.min.json was found to match built-in sources. Nothing was enabled."
+                    } else {
+                        repoStatus = "This is an Android (.apk) repo — iOS cannot run .apk binaries directly. \(matched.count) matching KomaReader built-in source(s) are enabled and ready on-device (plus KomaJS .js repos are supported)."
+                    }
                 } else if matched.isEmpty {
                     repoStatus = "Android (.apk) repo detected (\(entries.count) entries). KomaReader runs built-in native sources and KomaJS .js extensions directly on iOS."
                 } else {
@@ -487,6 +609,14 @@ public struct SourceDestination: Hashable {
     public let id: String
     public let name: String
     public let baseURL: String
+}
+
+private struct ActiveFilterChip: Identifiable {
+    let id: String
+    let text: String
+    let icon: String
+    let color: Color
+    let remove: () -> Void
 }
 
 // MARK: - Per-Source Feed View (Popular / Latest / Filter / Search)
@@ -519,9 +649,10 @@ public struct SourceFeedView: View {
     @State private var currentPage = 1
     @State private var hasMorePages = true
     @State private var errorMessage: String?
+    @State private var loadMoreError: String?
     @State private var scrollID: String?
 
-    @StateObject private var feedCache = FeedCache()
+    @State private var feedCache = FeedCache()
 
     @State private var baseFilterSchema = ExtensionFilterSchema()
     @State private var hasLoadedFilterSchema = false
@@ -574,20 +705,133 @@ public struct SourceFeedView: View {
     }
 
     private var activeFilterCount: Int {
-        let included = Set((filterSelection.genres + filterSelection.themes + filterSelection.includedTags)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty })
-        let excluded = Set((filterSelection.excludedGenres + filterSelection.excludedThemes + filterSelection.excludedTags)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty })
-        return included.count
-            + excluded.count
-            + (filterSelection.types == ["All"] ? 0 : filterSelection.types.count)
-            + (filterSelection.status == "Any" ? 0 : 1)
-            + (filterSelection.artist.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
-            + (filterSelection.group.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
-            + (filterSelection.minPages > 0 ? 1 : 0)
-            + (filterSelection.minChapters > 0 ? 1 : 0)
+        appliedFilterChips.count
+    }
+
+    private var appliedFilterChips: [ActiveFilterChip] {
+        let s = appliedFilterSelection
+        var chips: [ActiveFilterChip] = []
+        for g in s.genres where !g.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = g
+            chips.append(ActiveFilterChip(id: "g:\(value)", text: value, icon: "book", color: .blue) {
+                removeAppliedFilter { $0.genres.removeAll { $0 == value } }
+            })
+        }
+        for g in s.excludedGenres where !g.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = g
+            chips.append(ActiveFilterChip(id: "xg:\(value)", text: "Exclude: \(value)", icon: "minus.circle", color: .red) {
+                removeAppliedFilter { $0.excludedGenres.removeAll { $0 == value } }
+            })
+        }
+        for t in s.themes where !t.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = t
+            chips.append(ActiveFilterChip(id: "t:\(value)", text: value, icon: "sparkles", color: .purple) {
+                removeAppliedFilter { $0.themes.removeAll { $0 == value } }
+            })
+        }
+        for t in s.excludedThemes where !t.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = t
+            chips.append(ActiveFilterChip(id: "xt:\(value)", text: "Exclude: \(value)", icon: "minus.circle", color: .red) {
+                removeAppliedFilter { $0.excludedThemes.removeAll { $0 == value } }
+            })
+        }
+        for p in s.parodies where !p.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = p
+            chips.append(ActiveFilterChip(id: "p:\(value)", text: "Parody: \(value)", icon: "theatermasks.fill", color: .pink) {
+                removeAppliedFilter { $0.parodies.removeAll { $0 == value } }
+            })
+        }
+        for type in s.types where type != "All" {
+            let value = type
+            let isExcluded = value.hasPrefix("Exclude:")
+            let label = isExcluded ? "Exclude: \(String(value.dropFirst("Exclude:".count)))" : value
+            chips.append(ActiveFilterChip(
+                id: "type:\(value)",
+                text: label,
+                icon: isExcluded ? "minus.circle" : "square.grid.2x2",
+                color: isExcluded ? .red : .green
+            ) {
+                removeAppliedFilter {
+                    $0.types.removeAll { $0 == value }
+                    if $0.types.isEmpty { $0.types = ["All"] }
+                }
+            })
+        }
+        for tag in s.includedTags where !tag.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = tag
+            chips.append(ActiveFilterChip(id: "tag:\(value)", text: value, icon: "tag.fill", color: .blue) {
+                removeAppliedFilter { $0.includedTags.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame } }
+            })
+        }
+        for tag in s.excludedTags where !tag.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = tag
+            chips.append(ActiveFilterChip(id: "xtag:\(value)", text: "Exclude: \(value)", icon: "minus.circle.fill", color: .red) {
+                removeAppliedFilter { $0.excludedTags.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame } }
+            })
+        }
+        for artist in s.artists where !artist.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = artist
+            chips.append(ActiveFilterChip(id: "artist:\(value)", text: "Artist: \(value)", icon: "person.fill", color: .orange) {
+                removeAppliedFilter { $0.artists.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame } }
+            })
+        }
+        for group in s.groups where !group.trimmingCharacters(in: .whitespaces).isEmpty {
+            let value = group
+            chips.append(ActiveFilterChip(id: "group:\(value)", text: "Group: \(value)", icon: "person.2.fill", color: .teal) {
+                removeAppliedFilter { $0.groups.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame } }
+            })
+        }
+        if s.status != "Any" {
+            chips.append(ActiveFilterChip(id: "status:\(s.status)", text: "Status: \(s.status)", icon: "circle.lefthalf.filled", color: .indigo) {
+                removeAppliedFilter { $0.status = "Any" }
+            })
+        }
+        if s.language != "English" && !s.language.isEmpty {
+            chips.append(ActiveFilterChip(id: "lang:\(s.language)", text: "Language: \(s.language)", icon: "globe", color: .blue) {
+                removeAppliedFilter { $0.language = "English" }
+            })
+        }
+        if s.sort != "Popular" && !s.sort.isEmpty {
+            chips.append(ActiveFilterChip(id: "sort:\(s.sort)", text: "Sort: \(s.sort)", icon: "arrow.up.arrow.down", color: .gray) {
+                removeAppliedFilter { $0.sort = "Popular" }
+            })
+        }
+        if s.popularWindow != "All-Time" && !s.popularWindow.isEmpty {
+            chips.append(ActiveFilterChip(id: "window:\(s.popularWindow)", text: "Window: \(s.popularWindow)", icon: "calendar", color: .gray) {
+                removeAppliedFilter { $0.popularWindow = "All-Time" }
+            })
+        }
+        if s.minChapters > 0 {
+            let value = s.minChapters
+            chips.append(ActiveFilterChip(id: "minch:\(value)", text: "≥ \(value) ch.", icon: "number", color: .green) {
+                removeAppliedFilter { $0.minChapters = 0 }
+            })
+        }
+        if s.minPages > 0 {
+            let value = s.minPages
+            chips.append(ActiveFilterChip(id: "minpg:\(value)", text: "≥ \(value) pages", icon: "doc.text", color: .green) {
+                removeAppliedFilter { $0.minPages = 0 }
+            })
+        }
+        return chips
+    }
+
+    private func removeAppliedFilter(_ mutate: (inout FilterSelection) -> Void) {
+        var updated = appliedFilterSelection
+        mutate(&updated)
+        withAnimation(.snappy) {
+            appliedFilterSelection = updated
+            filterSelection = updated
+            if updated.isDefault {
+                feedMode = .popular
+            }
+            reloadGeneration += 1
+        }
+    }
+
+    private func openFilterSheet() {
+        filterSelection = appliedFilterSelection
+        showFilterSheet = true
     }
 
     public var body: some View {
@@ -598,38 +842,64 @@ public struct SourceFeedView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .frame(minHeight: 44)
             .padding(.horizontal)
-            .padding(.vertical, 8)
+            .padding(.vertical, 4)
 
             if feedMode == .filtered || activeFilterCount > 0 {
-                HStack(spacing: 10) {
-                    Button {
-                        showFilterSheet = true
-                    } label: {
-                        Label(
-                            activeFilterCount > 0 ? "Advanced Search (\(activeFilterCount))" : "Open Advanced Search",
-                            systemImage: "slider.horizontal.3"
-                        )
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Color.accentColor.opacity(0.15), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer()
-
-                    if activeFilterCount > 0 {
-                        Button("Clear") {
-                            clearFilters()
+                VStack(spacing: 2) {
+                    HStack(spacing: 10) {
+                        Button {
+                            openFilterSheet()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .foregroundStyle(Color.accentColor)
+                                Text(activeFilterCount > 0 ? "Advanced Search (\(activeFilterCount))" : "Open Advanced Search")
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(activeFilterCount > 0 ? "Edit advanced search, \(activeFilterCount) active filters" : "Open advanced search")
+
+                        Spacer()
+
+                        if activeFilterCount > 0 {
+                            Button("Clear") {
+                                clearFilters()
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.red)
+                            .frame(minHeight: 44)
+                            .padding(.horizontal, 4)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("Clear all filters")
+                        }
+                    }
+                    .padding(.horizontal)
+
+                    if !appliedFilterChips.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(appliedFilterChips) { chip in
+                                    FilterChip(text: chip.text, icon: chip.icon, color: chip.color, onRemove: chip.remove)
+                                }
+                            }
+                            .padding(.horizontal)
+                            .padding(.vertical, 2)
+                        }
+                        .accessibilityLabel("Active filters")
                     }
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 8)
+                .padding(.bottom, 6)
             }
 
             if isLoading {
@@ -647,12 +917,14 @@ public struct SourceFeedView: View {
                             reloadGeneration += 1
                         }
                         .buttonStyle(.borderedProminent)
+                        .frame(minHeight: 44)
 
                         if let url = URL(string: baseURL), url.scheme?.hasPrefix("http") == true {
                             Button("Verify in WebView") {
                                 showWebViewSheet = true
                             }
                             .buttonStyle(.bordered)
+                            .frame(minHeight: 44)
                         }
                     }
                 }
@@ -664,17 +936,19 @@ public struct SourceFeedView: View {
                 } actions: {
                     HStack(spacing: 12) {
                         Button {
-                            showFilterSheet = true
+                            openFilterSheet()
                         } label: {
                             Label("Open Advanced Search", systemImage: "slider.horizontal.3")
                         }
                         .buttonStyle(.borderedProminent)
+                        .frame(minHeight: 44)
 
-                        if !filterSelection.isDefault {
+                        if !appliedFilterSelection.isDefault {
                             Button("Clear Filters") {
                                 clearFilters()
                             }
                             .buttonStyle(.bordered)
+                            .frame(minHeight: 44)
                         }
                     }
                 }
@@ -687,7 +961,7 @@ public struct SourceFeedView: View {
                             }
                             .buttonStyle(.plain)
                             .onAppear {
-                                if manga.id == results.last?.id, hasMorePages, !isLoadingMore {
+                                if manga.id == results.last?.id, hasMorePages, !isLoadingMore, loadMoreError == nil {
                                     Task { await loadNextPage() }
                                 }
                             }
@@ -700,6 +974,20 @@ public struct SourceFeedView: View {
                     if isLoadingMore {
                         ProgressView("Loading more...")
                             .padding(.bottom, 20)
+                    } else if let loadMoreError {
+                        VStack(spacing: 8) {
+                            Text("Couldn't load more: \(loadMoreError)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            Button("Retry") {
+                                Task { await loadNextPage() }
+                            }
+                            .buttonStyle(.bordered)
+                            .frame(minHeight: 44)
+                        }
+                        .padding(.horizontal)
+                        .padding(.bottom, 20)
                     }
                 }
                 .scrollPosition(id: $scrollID, anchor: .top)
@@ -710,22 +998,22 @@ public struct SourceFeedView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    showFilterSheet = true
+                    openFilterSheet()
                 } label: {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: activeFilterCount > 0 ? "line.3.horizontal.decrease.circle.fill" : "slider.horizontal.3")
                         if activeFilterCount > 0 {
                             Text("\(activeFilterCount)")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(Color(uiColor: .systemBackground))
+                                .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
-                                .background(Color.red, in: Capsule())
-                                .offset(x: 6, y: -6)
+                                .background(Color.primary, in: Capsule())
+                                .offset(x: 7, y: -7)
                         }
                     }
                 }
-                .accessibilityLabel("Filters and Advanced Search")
+                .accessibilityLabel(activeFilterCount > 0 ? "Filters and Advanced Search, \(activeFilterCount) active" : "Filters and Advanced Search")
 
                 if let url = URL(string: baseURL), url.scheme?.hasPrefix("http") == true {
                     Button {
@@ -743,7 +1031,7 @@ public struct SourceFeedView: View {
         }
         .onChange(of: feedMode) { _, newMode in
             if newMode == .filtered && appliedFilterSelection.isDefault {
-                showFilterSheet = true
+                openFilterSheet()
             }
         }
         .onDisappear {
@@ -788,7 +1076,7 @@ public struct SourceFeedView: View {
         }
 
         if request.mode == .filtered && request.filters.isDefault {
-            showFilterSheet = true
+            openFilterSheet()
             return
         }
 
@@ -803,6 +1091,7 @@ public struct SourceFeedView: View {
 
         let key = makeCacheKey(for: request)
         errorMessage = nil
+        loadMoreError = nil
         if feedCache.hasCachedResults(for: key) {
             results = feedCache.results
             currentPage = feedCache.currentPage
@@ -837,22 +1126,27 @@ public struct SourceFeedView: View {
     }
 
     private func clearFilters() {
-        filterSelection = FilterSelection()
-        appliedFilterSelection = FilterSelection()
-        feedMode = .popular
-        feedCache.reset()
-        reloadGeneration += 1
+        withAnimation(.snappy) {
+            filterSelection = FilterSelection()
+            appliedFilterSelection = FilterSelection()
+            feedMode = .popular
+            feedCache.reset()
+            reloadGeneration += 1
+        }
     }
 
     @MainActor
     private func loadNextPage() async {
-        guard !isLoadingMore, hasMorePages else { return }
+        guard !isLoadingMore, hasMorePages, loadMoreError == nil else { return }
         let request = feedLoadID
         isLoadingMore = true
         let nextPage = currentPage + 1
         do {
             let fetched = try await fetchPage(nextPage, request: request)
-            guard request == feedLoadID else { return }
+            guard request == feedLoadID else {
+                isLoadingMore = false
+                return
+            }
             let existingIds = Set(results.map(\.compositeKey))
             let newItems = fetched.filter { !existingIds.contains($0.compositeKey) }
             if newItems.isEmpty {
@@ -863,7 +1157,11 @@ public struct SourceFeedView: View {
                 feedCache.load(key: makeCacheKey(for: request), results: results, page: currentPage, hasMore: hasMorePages)
             }
         } catch {
-            hasMorePages = false
+            guard request == feedLoadID else {
+                isLoadingMore = false
+                return
+            }
+            loadMoreError = error.localizedDescription
         }
         isLoadingMore = false
     }
@@ -921,16 +1219,28 @@ struct SearchableTagPickerView: View {
                         toggleInclude(trimmed)
                         query = ""
                     } label: {
-                        Label("Include \"\(trimmed)\"", systemImage: "plus.circle.fill")
-                            .foregroundStyle(.blue)
+                        HStack(spacing: 10) {
+                            Image(systemName: "plus.circle.fill")
+                                .foregroundStyle(.blue)
+                            Text("Include \"\(trimmed)\"")
+                                .foregroundStyle(.primary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     if allowExclude {
                         Button {
                             toggleExclude(trimmed)
                             query = ""
                         } label: {
-                            Label("Exclude \"\(trimmed)\"", systemImage: "minus.circle.fill")
-                                .foregroundStyle(.red)
+                            HStack(spacing: 10) {
+                                Image(systemName: "minus.circle.fill")
+                                    .foregroundStyle(.red)
+                                Text("Exclude \"\(trimmed)\"")
+                                    .foregroundStyle(.primary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                     }
                 }
@@ -943,9 +1253,16 @@ struct SearchableTagPickerView: View {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.blue)
                             Text(tag)
                             Spacer()
-                            Button("Remove") { removeTag(tag) }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Button {
+                                removeTag(tag)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Remove \(tag)")
                         }
                     }
                     ForEach(Array(excludedSet).sorted(), id: \.self) { tag in
@@ -953,9 +1270,16 @@ struct SearchableTagPickerView: View {
                             Image(systemName: "minus.circle.fill").foregroundStyle(.red)
                             Text(tag)
                             Spacer()
-                            Button("Remove") { removeTag(tag) }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Button {
+                                removeTag(tag)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Remove \(tag)")
                         }
                     }
                 }
@@ -1067,6 +1391,8 @@ private struct SearchableSinglePickerView: View {
                         Spacer()
                         Button("Clear") { selectedValue = "" }
                             .foregroundStyle(.red)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                 }
             }

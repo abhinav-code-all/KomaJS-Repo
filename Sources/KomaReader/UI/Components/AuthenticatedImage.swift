@@ -7,6 +7,7 @@ public struct AuthenticatedImage: View {
     public let sourceId: String?
     public let fallbackTitle: String
     public var contentMode: ContentMode
+    public var maxPixelSize: Int?
 
     @State private var image: UIImage?
     @State private var didFail = false
@@ -15,12 +16,14 @@ public struct AuthenticatedImage: View {
         urlString: String?,
         sourceId: String? = nil,
         fallbackTitle: String = "",
-        contentMode: ContentMode = .fill
+        contentMode: ContentMode = .fill,
+        maxPixelSize: Int? = nil
     ) {
         self.urlString = urlString
         self.sourceId = sourceId
         self.fallbackTitle = fallbackTitle
         self.contentMode = contentMode
+        self.maxPixelSize = maxPixelSize
     }
 
     public var body: some View {
@@ -66,10 +69,14 @@ public struct AuthenticatedImage: View {
                 }
             }
         }
-        .task(id: "\(sourceId ?? "")::\(urlString ?? "")") {
+        .task(id: "\(sourceId ?? "")::\(urlString ?? "")::\(maxPixelSize ?? 0)") {
             didFail = false
             image = nil
-            if let loaded = await PageImageCache.shared.loadImage(urlString: urlString, sourceId: sourceId) {
+            if let loaded = await PageImageCache.shared.loadImage(
+                urlString: urlString,
+                sourceId: sourceId,
+                maxPixelSize: maxPixelSize
+            ) {
                 image = loaded
             } else {
                 didFail = true

@@ -24,20 +24,47 @@ public struct DownloadsView: View {
                                     Spacer()
                                     Text(item.status.rawValue)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(item.status == .failed ? .red : .secondary)
                                 }
                                 Text(item.chapter.title)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
 
-                                ProgressView(value: item.progress)
-                                if item.totalPages > 0 {
-                                    Text("\(item.downloadedPages) / \(item.totalPages) pages")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
+                                if item.status == .failed {
+                                    HStack(alignment: .center, spacing: 8) {
+                                        Text("Download failed. Check your connection and retry.")
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer()
+                                        Button("Retry") {
+                                            downloader.cancelDownload(id: item.id)
+                                            downloader.enqueue(mangaTitle: item.mangaTitle, chapters: [item.chapter])
+                                        }
+                                        .font(.subheadline.weight(.semibold))
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.large)
+                                        .accessibilityLabel("Retry download of \(item.chapter.title)")
+                                    }
+                                } else {
+                                    ProgressView(value: item.progress)
+                                    if item.totalPages > 0 {
+                                        Text("\(item.downloadedPages) / \(item.totalPages) pages")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                             .swipeActions {
+                                if item.status == .failed {
+                                    Button {
+                                        downloader.cancelDownload(id: item.id)
+                                        downloader.enqueue(mangaTitle: item.mangaTitle, chapters: [item.chapter])
+                                    } label: {
+                                        Label("Retry", systemImage: "arrow.clockwise")
+                                    }
+                                    .tint(.blue)
+                                }
                                 Button(role: .destructive) {
                                     downloader.cancelDownload(id: item.id)
                                 } label: {

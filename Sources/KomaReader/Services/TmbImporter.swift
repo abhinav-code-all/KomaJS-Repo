@@ -106,7 +106,7 @@ public enum TmbImporter {
             let rows = queryRows(db: db, sql: "SELECT * FROM \"\(chTable)\"")
             for row in rows {
                 let mDbId = (row["manga"] as? Int64) ?? (row["manga_id"] as? Int64) ?? (row["mangaId"] as? Int64) ?? -1
-                let sourceId = mangaIdToComposite[mDbId]?.sourceId ?? BuiltInExtensions.mangaDex.id
+                guard let sourceId = mangaIdToComposite[mDbId]?.sourceId else { continue }
                 let chURL = (row["url"] as? String) ?? ""
                 guard !chURL.isEmpty else { continue }
                 let chKey = "\(sourceId)::\(chURL)"
@@ -134,7 +134,10 @@ public enum TmbImporter {
         if lower.contains("comix") { return BuiltInExtensions.comix.id }
         if lower.contains("katana") { return BuiltInExtensions.mangaKatana.id }
         if lower.contains("mangabuddy") { return BuiltInExtensions.mangaBuddy.id }
-        return BuiltInExtensions.mangaDex.id
+        if let host = URL(string: url)?.host?.lowercased(), !host.isEmpty {
+            return "unmapped.\(host)"
+        }
+        return "unmapped.source"
     }
 
     // MARK: - SQLite Helpers

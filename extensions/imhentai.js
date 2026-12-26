@@ -1,6 +1,6 @@
 // @id org.imhentai.en
 // @name IMHentai
-// @version 1.0.0
+// @version 1.0.1
 // @language en
 // @baseURL https://imhentai.xxx
 // @iconURL https://imhentai.xxx/favicon.ico
@@ -14,42 +14,144 @@ function getFilterSchema() {
         genres: ["Big Breasts", "Milf", "Incest", "Full Color", "Uncensored", "Schoolgirl Uniform", "Stockings", "Nakadashi", "Anal", "Blowjob", "Harem", "Romance", "Yuri", "Yaoi", "Netorare", "Femdom", "Bondage", "Ahegao", "Sole Female", "Sole Male"],
         themes: ["Isekai", "Fantasy", "Elf", "Demons", "Monster Girl", "Maid", "Cosplay", "Office Workers"],
         tags: ["big breasts", "sole female", "sole male", "full color", "uncensored", "milf", "stockings", "nakadashi", "schoolgirl uniform", "anal", "blowjob", "ahegao", "netorare", "yuri", "yaoi", "incest", "mind break", "paizuri", "femdom", "bondage", "glasses", "swimsuit", "dark skin"],
-        types: ["All", "Doujinshi", "Manga", "Artist CG", "Game CG", "Image Set"],
-        statuses: ["Any", "Completed"],
         sorts: ["Popular", "Latest"],
-        languages: ["English", "Japanese", "Chinese", "Korean", "Translated", "All"],
-        popularWindows: ["All-Time", "Today", "Week"],
+        languages: ["English", "Japanese", "Translated", "All"],
+        supportsExcludeTags: true,
+        supportsArtistAutocomplete: true,
+        supportsGroupAutocomplete: true,
+        supportsParodies: true,
+        supportsParodyAutocomplete: true,
         isDoujinshiSource: true
     });
 }
 
 function absUrl(u) {
     if (!u) return null;
-    if (u.startsWith("http")) return u;
-    return u.startsWith("/") ? BASE + u : BASE + "/" + u;
+    const s = String(u).trim();
+    if (!s || /^data:/i.test(s)) return null;
+    if (s.startsWith("//")) return "https:" + s;
+    if (/^https?:\/\//i.test(s)) return s;
+    if (s.startsWith("/")) return BASE + s;
+    return BASE + "/" + s;
 }
 
-function pickSrc(img) {
+function safeSelect(html, selector) {
+    try {
+        const raw = htmlSelect(html, selector);
+        return raw && typeof raw === "string" ? raw : "[]";
+    } catch (e) {
+        return "[]";
+    }
+}
+
+function selectAll(html, selector) {
+    try {
+        const parsed = JSON.parse(safeSelect(html, selector));
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function stripTagCount(raw) {
+    return String(raw || "")
+        .replace(/\s*\(\s*[\d,.]+\s*[kKmM]?\s*\)\s*$/, "")
+        .replace(/\s+[\d,.]+\s*[kKmM]\s*$/, "")
+        .replace(/\s+\d[\d,.]*\d\s*$/, "")
+        .trim();
+}
+
+function uniqueStrings(arr) {
+    const seen = {};
+    const out = [];
+    for (const x of arr || []) {
+        const s = String(x || "").trim();
+        if (!s) continue;
+        const key = s.toLowerCase();
+        if (seen[key]) continue;
+        seen[key] = true;
+        out.push(s);
+    }
+    return out;
+}
+
+function rawSrc(img) {
     if (!img || !img.attrs) return null;
-    const c = [img.attrs["data-src"], img.attrs["data-original"], img.attrs.src];
-    for (const x of c) {
-        if (x && !x.startsWith("data:") && x.trim().length > 0) return absUrl(x.trim());
+    const candidates = [img.attrs["data-src"], img.attrs["data-original"], img.attrs.src];
+    for (const x of candidates) {
+        const s = String(x || "").trim();
+        if (s && !/^data:/i.test(s)) return s;
     }
     return null;
 }
 
+function isNoiseImage(img) {
+    if (!img || !img.attrs) return true;
+    const src = rawSrc(img);
+    if (!src) return true;
+    if (/(?:^|[\/_-])(?:spacer|blank|pixel|transparent|placeholder|loading|1x1)(?:[._-][^\/?#]*)?\.(?:gif|png|jpe?g|webp|svg)(?:[?#]|$)/i.test(src)) return true;
+    const cls = String(img.attrs.class || "").toLowerCase();
+    if (/(?:^|\s)(?:spacer|blank|pixel|placeholder|avatar|logo|flag)(?:\s|$|-)/.test(cls)) return true;
+    return false;
+}
+
+function pickSrc(img) {
+    if (isNoiseImage(img)) return null;
+    return absUrl(rawSrc(img));
+}
+
+function cleanImgs(imgs) {
+    return (imgs || []).filter(img => !isNoiseImage(img));
+}
+
+function cleanTagAnchor(el) {
+    if (!el) return "";
+    let text = String(el.text || "").trim();
+    const badges = selectAll(el.html || "", "span.t_badge, span.badge, span.tag_count, span.count");
+    for (const badge of badges) {
+        const bt = String(badge.text || "").trim();
+        if (bt && text.length > bt.length && text.endsWith(bt)) {
+            const prefix = text.slice(0, -bt.length);
+            if (/[\s(]$/.test(prefix) && (bt.length > 1 || /\D/.test(bt))) text = prefix.trim();
+        }
+    }
+    return stripTagCount(text);
+}
+
+function anchorName(el) {
+    const cleaned = cleanTagAnchor(el);
+    if (cleaned) return cleaned;
+    const href = String((el && el.attrs && el.attrs.href) || "");
+    const m = href.match(/\/(?:tag|artist|group|circle|parody)\/([^\/?#]+)/i);
+    if (!m) return "";
+    let s = m[1].replace(/[-_]+/g, " ");
+    try { s = decodeURIComponent(s); } catch (e) {}
+    return stripTagCount(s);
+}
+
+function toFullImage(raw) {
+    let u = absUrl(raw);
+    if (!u) return null;
+    u = u.replace(/^(https?:\/\/)t\.([^\/]+)/i, "$1i.$2");
+    u = u.replace(/\/(?:thumbs?|small)\/([^\/?#]+)$/i, "/$1");
+    u = u.replace(/([^\/?#])[_-](?:t|thumb|small)\.(jpe?g|png|webp)(?=$|[?#])/i, "$1.$2");
+    u = u.replace(/([0-9])t\.(jpe?g|png|webp)(?=$|[?#])/i, "$1.$2");
+    u = u.replace(/\/(?:t|thumb|small)\.(jpe?g|png|webp)(?=$|[?#])/i, "/1.$1");
+    return u;
+}
+
 function parseCards(html) {
     if (!html) return "[]";
-    const cards = JSON.parse(htmlSelect(html, "div.thumb, div.gallery") || "[]");
+    const cards = selectAll(html, "div.thumb, div.gallery");
     const seen = {};
     const items = [];
     for (const c of cards) {
-        const links = JSON.parse(htmlSelect(c.html, "a[href*='/gallery/']") || "[]");
+        const links = selectAll(c.html, "a[href*='/gallery/']");
         if (links.length === 0) continue;
         const href = absUrl((links[0].attrs && links[0].attrs.href) || "");
         if (!href || seen[href]) continue;
-        const imgs = JSON.parse(htmlSelect(c.html, "img") || "[]");
-        const caps = JSON.parse(htmlSelect(c.html, "h2.gallery_title, div.caption") || "[]");
+        const imgs = cleanImgs(selectAll(c.html, "img"));
+        const caps = selectAll(c.html, "h2.gallery_title, div.caption");
         const title = ((caps.length > 0 ? caps[0].text : (imgs[0] && imgs[0].attrs.alt)) || "").trim();
         if (!title) continue;
         seen[href] = true;
@@ -72,8 +174,11 @@ function buildSearchURL(query, filters, page) {
     const f = filters || {};
     const keyParts = [];
     if (query && query.trim()) keyParts.push(query.trim());
-    if (Array.isArray(f.genres)) for (const g of f.genres) keyParts.push(g);
-    if (Array.isArray(f.themes)) for (const t of f.themes) keyParts.push(t);
+    if (Array.isArray(f.genres)) for (const g of f.genres) { const s = String(g || "").trim(); if (s) keyParts.push(s); }
+    if (Array.isArray(f.excludedGenres)) for (const g of f.excludedGenres) { const s = String(g || "").trim().replace(/^-+/, ""); if (s) keyParts.push(`-${s}`); }
+    if (Array.isArray(f.themes)) for (const t of f.themes) { const s = String(t || "").trim(); if (s) keyParts.push(s); }
+    if (Array.isArray(f.excludedThemes)) for (const t of f.excludedThemes) { const s = String(t || "").trim().replace(/^-+/, ""); if (s) keyParts.push(`-${s}`); }
+    if (Array.isArray(f.parodies)) for (const p of f.parodies) { const s = String(p || "").trim(); if (s) keyParts.push(s); }
     if (f.tags && f.tags.trim()) keyParts.push(f.tags.trim());
     if (f.excludeTags && f.excludeTags.trim()) {
         for (const tok of f.excludeTags.split(",")) {
@@ -86,35 +191,42 @@ function buildSearchURL(query, filters, page) {
     const lang = f.language || "English";
     const en = lang === "English" || lang === "All" ? 1 : 0;
     const jp = lang === "Japanese" || lang === "All" ? 1 : 0;
-    const tr = lang === "Translated" ? 1 : 0;
+    const tr = lang === "Translated" || lang === "All" ? 1 : 0;
     const sortParam = f.sort === "Latest" ? "lt=1" : "pp=1";
-    return `${BASE}/search/?key=${encodeURIComponent(keyParts.join(" ").trim())}&en=${en}&jp=${jp}&tr=${tr}&${sortParam}&page=${page}`;
+    const safePage = Math.max(1, Number(page) || 1);
+    return `${BASE}/search/?key=${encodeURIComponent(keyParts.join(" ").trim())}&en=${en}&jp=${jp}&tr=${tr}&${sortParam}&page=${safePage}`;
 }
 
-function getPopular(page) { return fetchCards(`${BASE}/search/?key=&en=1&pp=1&page=${page}`); }
-function getLatest(page) { return fetchCards(`${BASE}/search/?key=&en=1&lt=1&page=${page}`); }
+function getPopular(page) { return fetchCards(`${BASE}/search/?key=&en=1&pp=1&page=${Math.max(1, Number(page) || 1)}`); }
+function getLatest(page) { return fetchCards(`${BASE}/search/?key=&en=1&lt=1&page=${Math.max(1, Number(page) || 1)}`); }
 function getFiltered(filtersJSON, page) { return fetchCards(buildSearchURL("", JSON.parse(filtersJSON || "{}"), page)); }
 function search(query, page, filtersJSON) { return fetchCards(buildSearchURL(query, JSON.parse(filtersJSON || "{}"), page)); }
 
 function getMangaDetails(id) {
     const url = absUrl(id);
     let html = httpGet(url, HEADERS);
-    let titles = JSON.parse(htmlSelect(html, "div.right_details h1, h1") || "[]");
+    let titles = selectAll(html, "div.right_details h1, h1");
     if (titles.length === 0) {
         html = webViewGet(url);
-        titles = JSON.parse(htmlSelect(html, "div.right_details h1, h1") || "[]");
+        titles = selectAll(html, "div.right_details h1, h1");
     }
-    const covers = JSON.parse(htmlSelect(html, "div.left_cover img") || "[]");
-    const artists = JSON.parse(htmlSelect(html, "a[href*='/artist/']") || "[]");
-    const tags = JSON.parse(htmlSelect(html, "a[href*='/tag/'] span.tag_name, a[href*='/tag/']") || "[]");
+    const covers = cleanImgs(selectAll(html, "div.left_cover img"));
+    const artists = uniqueStrings(selectAll(html, "a[href*='/artist/']").map(anchorName));
+    const groups = uniqueStrings(selectAll(html, "a[href*='/group/'], a[href*='/circle/']").map(anchorName));
+    const parodies = uniqueStrings(selectAll(html, "a[href*='/parody/']").map(anchorName));
+    const tagNames = uniqueStrings(selectAll(html, "a[href*='/tag/']").map(anchorName));
     return JSON.stringify({
         id: url,
-        title: titles.length > 0 ? titles[0].text.trim() : "Gallery",
+        title: titles.length > 0 ? String(titles[0].text || "Gallery").trim() : "Gallery",
         coverURL: covers.length > 0 ? pickSrc(covers[0]) : null,
-        author: artists.length > 0 ? artists[0].text.trim() : null,
+        author: artists.length > 0 ? artists[0] : null,
         status: "completed",
         summary: "",
-        genres: Array.from(new Set(tags.map(t => (t.text || "").replace(/\s*\d+$/, "").trim()).filter(Boolean)))
+        genres: tagNames,
+        tags: tagNames,
+        artists: artists,
+        groups: groups,
+        parodies: parodies
     });
 }
 
@@ -131,17 +243,18 @@ function getChapters(mangaId) {
 function getPages(chapterId) {
     const url = absUrl(chapterId);
     let html = httpGet(url, HEADERS);
-    let thumbs = JSON.parse(htmlSelect(html, "div.gthumb img, a.thumb_img img") || "[]");
+    let thumbs = cleanImgs(selectAll(html, "div.gthumb img, a.thumb_img img"));
     if (thumbs.length === 0) {
         html = webViewGet(url);
-        thumbs = JSON.parse(htmlSelect(html, "div.gthumb img, a.thumb_img img") || "[]");
+        thumbs = cleanImgs(selectAll(html, "div.gthumb img, a.thumb_img img"));
     }
     const pages = [];
     let idx = 0;
     for (const img of thumbs) {
         const raw = pickSrc(img);
         if (!raw) continue;
-        const full = raw.replace(/t\.(jpg|png|webp)$/i, ".$1");
+        const full = toFullImage(raw);
+        if (!full) continue;
         pages.push({ index: idx++, imageURL: full, headers: { "Referer": BASE + "/" } });
     }
     return JSON.stringify(pages);

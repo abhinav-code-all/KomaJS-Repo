@@ -10,9 +10,10 @@ struct TagPickerView: View {
     let allTags: [String]
     @Binding var includedTags: [String]
     @Binding var excludedTags: [String]
+    let supportsExclude: Bool
 
     @State private var query = ""
-    @State private var showAllTags = true
+    @State private var showAllTags = false
     @State private var liveSuggestions: [FilterSuggestion] = []
     @State private var isLoadingSuggestions = false
     @State private var searchTask: Task<Void, Never>?
@@ -23,7 +24,8 @@ struct TagPickerView: View {
         sourceId: String? = nil,
         allTags: [String],
         includedTags: Binding<[String]>,
-        excludedTags: Binding<[String]>
+        excludedTags: Binding<[String]>,
+        supportsExclude: Bool = true
     ) {
         self.title = title
         self.kind = kind
@@ -31,6 +33,7 @@ struct TagPickerView: View {
         self.allTags = allTags
         self._includedTags = includedTags
         self._excludedTags = excludedTags
+        self.supportsExclude = supportsExclude
     }
 
     var body: some View {
@@ -78,15 +81,29 @@ struct TagPickerView: View {
                                 includeTag(trimmed)
                                 query = ""
                             } label: {
-                                Label("Include \"\(trimmed)\"", systemImage: "plus.circle.fill")
-                                    .foregroundStyle(.blue)
+                                HStack(spacing: 10) {
+                                    Image(systemName: "plus.circle.fill")
+                                        .foregroundStyle(.blue)
+                                    Text("Include \"\(trimmed)\"")
+                                        .foregroundStyle(.primary)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            Button {
-                                excludeTag(trimmed)
-                                query = ""
-                            } label: {
-                                Label("Exclude \"\(trimmed)\"", systemImage: "minus.circle.fill")
-                                    .foregroundStyle(.red)
+                            if supportsExclude {
+                                Button {
+                                    excludeTag(trimmed)
+                                    query = ""
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "minus.circle.fill")
+                                            .foregroundStyle(.red)
+                                        Text("Exclude \"\(trimmed)\"")
+                                            .foregroundStyle(.primary)
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
                             }
                         }
                     }
@@ -107,7 +124,8 @@ struct TagPickerView: View {
                                         tag: suggestion.name,
                                         subtitle: suggestion.isFuzzyMatch ? "Did you mean?" : (suggestion.count.map { "\($0) titles" }),
                                         includedTags: $includedTags,
-                                        excludedTags: $excludedTags
+                                        excludedTags: $excludedTags,
+                                        supportsExclude: supportsExclude
                                     )
                                 }
                             }
@@ -119,15 +137,31 @@ struct TagPickerView: View {
                     // Local matching / full list
                     let displayed = filteredTags
                     if !displayed.isEmpty {
-                        Section(trimmed.isEmpty ? "All \(title) (\(allTags.count))" : "Matching \(title) (\(displayed.count))") {
+                        Section(trimmed.isEmpty ? "All \(title) (\(displayed.count))" : "Matching \(title) (\(displayed.count))") {
                             ForEach(displayed, id: \.self) { tag in
-                                TagRow(tag: tag, includedTags: $includedTags, excludedTags: $excludedTags)
+                                TagRow(
+                                    tag: tag,
+                                    includedTags: $includedTags,
+                                    excludedTags: $excludedTags,
+                                    supportsExclude: supportsExclude
+                                )
                             }
-                            if trimmed.isEmpty && !showAllTags && allTags.count > 120 {
+                            if trimmed.isEmpty && !showAllTags && allTags.count > displayed.count {
                                 Button("Show All \(allTags.count) \(title)") {
                                     showAllTags = true
                                 }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
+                        }
+                    } else if trimmed.isEmpty {
+                        Section {
+                            ContentUnavailableView {
+                                Label("No Saved \(title)", systemImage: "tag")
+                            } description: {
+                                Text("No \(title.lowercased()) saved for this source yet. Type above to search live suggestions or add any term.")
+                            }
+                            .frame(maxWidth: .infinity)
                         }
                     } else if !trimmed.isEmpty && liveSuggestions.isEmpty && !isLoadingSuggestions {
                         Section {
@@ -181,6 +215,7 @@ struct TagPickerView: View {
     }
 
     private func excludeTag(_ tag: String) {
+        guard supportsExclude else { return }
         includedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
         if !excludedTags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
             excludedTags.append(tag)
@@ -220,6 +255,7 @@ struct TagRow: View {
     var subtitle: String? = nil
     @Binding var includedTags: [String]
     @Binding var excludedTags: [String]
+    var supportsExclude: Bool = true
 
     private var isIncluded: Bool {
         includedTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
@@ -243,33 +279,38 @@ struct TagRow: View {
 
             Spacer()
 
-            HStack(spacing: 12) {
+            HStack(spacing: supportsExclude ? 4 : 0) {
                 Button {
                     toggleInclude()
                 } label: {
                     Image(systemName: isIncluded ? "plus.circle.fill" : "plus.circle")
                         .font(.title3)
                         .foregroundStyle(isIncluded ? .blue : .secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Include \(tag)")
+                .accessibilityLabel(isIncluded ? "Remove \(tag) from included" : "Include \(tag)")
 
-                Button {
-                    toggleExclude()
-                } label: {
-                    Image(systemName: isExcluded ? "minus.circle.fill" : "minus.circle")
-                        .font(.title3)
-                        .foregroundStyle(isExcluded ? .red : .secondary)
+                if supportsExclude {
+                    Button {
+                        toggleExclude()
+                    } label: {
+                        Image(systemName: isExcluded ? "minus.circle.fill" : "minus.circle")
+                            .font(.title3)
+                            .foregroundStyle(isExcluded ? .red : .secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isExcluded ? "Remove \(tag) from excluded" : "Exclude \(tag)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Exclude \(tag)")
             }
         }
         .contentShape(Rectangle())
         .onTapGesture {
             handleTap()
         }
-        .padding(.vertical, 2)
     }
 
     private func toggleInclude() {
@@ -282,6 +323,7 @@ struct TagRow: View {
     }
 
     private func toggleExclude() {
+        guard supportsExclude else { return }
         if isExcluded {
             excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
         } else {

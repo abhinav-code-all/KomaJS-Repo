@@ -12,6 +12,8 @@ public struct ReaderView: View {
     @State private var pages: [MangaPage] = []
     @State private var currentPageIndex = 0
     @State private var readingMode: ReadingMode = .rtl
+    @State private var didInitializeReadingMode = false
+    @State private var isRestoringWebtoonScroll = false
     @State private var showHUD = true
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -28,7 +30,7 @@ public struct ReaderView: View {
     public init(manga: Manga, chapter: Chapter, allChapters: [Chapter] = []) {
         self.manga = manga
         self._chapter = State(initialValue: chapter)
-        self.allChapters = allChapters
+        self.allChapters = allChapters.sortedForReading()
     }
 
     private var currentChapterIndex: Int? {
@@ -45,6 +47,32 @@ public struct ReaderView: View {
         return allChapters[idx + 1]
     }
 
+    private func normalizedPageIndex(_ raw: Int, pageCount: Int? = nil) -> Int {
+        let count = pageCount ?? pages.count
+        guard count > 0 else { return max(0, raw) }
+        let clamped = min(max(raw, 0), count - 1)
+        if readingMode == .doublePage {
+            return clamped - (clamped % 2)
+        }
+        return clamped
+    }
+
+    private func setCurrentPageIndex(_ raw: Int) {
+        let normalized = normalizedPageIndex(raw)
+        if currentPageIndex != normalized {
+            currentPageIndex = normalized
+        }
+    }
+
+    private func applyLoadedPages(_ loaded: [MangaPage]) {
+        pages = loaded
+        let normalized = normalizedPageIndex(currentPageIndex, pageCount: loaded.count)
+        if currentPageIndex != normalized {
+            currentPageIndex = normalized
+        }
+        PageImageCache.shared.prefetch(pages: loaded, startingAt: normalized, chapter: chapter, count: 4)
+    }
+
     public var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -55,10 +83,46 @@ public struct ReaderView: View {
                     .foregroundStyle(.white)
             } else if let errorMessage {
                 VStack(spacing: 12) {
-                    Text(errorMessage).foregroundStyle(.white).multilineTextAlignment(.center)
-                    Button("Close") { dismiss() }.buttonStyle(.borderedProminent)
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.85))
+                    Text(errorMessage)
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 12) {
+                        Button("Retry") {
+                            Task { await loadPages() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        Button("Close") { dismiss() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .tint(.white)
+                    }
                 }
-                .padding()
+                .padding(.horizontal, 24)
+            } else if pages.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.9))
+                    Text("No pages found for this chapter.")
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 12) {
+                        Button("Retry") {
+                            Task { await loadPages() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        Button("Close") { dismiss() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .tint(.white)
+                    }
+                }
+                .padding(.horizontal, 24)
             } else {
                 GeometryReader { geo in
                     readerBody(containerSize: geo.size)
@@ -88,17 +152,31 @@ public struct ReaderView: View {
 
             if showHUD {
                 hudOverlay
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: showHUD)
         .statusBarHidden(!showHUD)
         .persistentSystemOverlays(showHUD ? .automatic : .hidden)
         .task(id: chapter.id) {
-            readingMode = manga.preferredReadingMode ?? store.defaultReadingMode
+            if !didInitializeReadingMode {
+                readingMode = manga.preferredReadingMode ?? store.defaultReadingMode
+                didInitializeReadingMode = true
+            }
             currentPageIndex = store.savedPageIndex(for: chapter)
+            isRestoringWebtoonScroll = readingMode == .webtoon
             await loadPages()
         }
+        .onChange(of: readingMode) { _, newMode in
+            if newMode != .webtoon {
+                autoScrollEnabled = false
+            }
+            isRestoringWebtoonScroll = newMode == .webtoon
+            setCurrentPageIndex(currentPageIndex)
+        }
         .onChange(of: currentPageIndex) { _, newIdx in
-            PageImageCache.shared.prefetch(pages: pages, startingAt: newIdx, chapter: chapter, count: 4)
+            let normalized = normalizedPageIndex(newIdx)
+            PageImageCache.shared.prefetch(pages: pages, startingAt: normalized, chapter: chapter, count: 4)
         }
         .task(id: autoScrollEnabled) {
             guard autoScrollEnabled, readingMode == .webtoon else { return }
@@ -155,10 +233,11 @@ public struct ReaderView: View {
         let step = readingMode == .doublePage ? 2 : 1
         let isLeft = ratio <= 0.25
         let moveForward = (readingMode == .ltr) ? !isLeft : isLeft
+        let baseIndex = normalizedPageIndex(currentPageIndex)
         if moveForward {
-            currentPageIndex = min(max(pages.count - 1, 0), currentPageIndex + step)
+            setCurrentPageIndex(min(max(pages.count - 1, 0), baseIndex + step))
         } else {
-            currentPageIndex = max(0, currentPageIndex - step)
+            setCurrentPageIndex(max(0, baseIndex - step))
         }
     }
 
@@ -179,14 +258,33 @@ public struct ReaderView: View {
                             )
                             .id(page.index)
                             .onAppear {
-                                currentPageIndex = page.index
-                                store.updateProgress(manga: manga, chapter: chapter, pageIndex: page.index, totalPages: pages.count)
+                                guard !isRestoringWebtoonScroll else { return }
+                                if currentPageIndex != page.index {
+                                    currentPageIndex = page.index
+                                }
+                                if store.savedPageIndex(for: chapter) != page.index {
+                                    store.updateProgress(manga: manga, chapter: chapter, pageIndex: page.index, totalPages: pages.count)
+                                }
                             }
                         }
                     }
                     .frame(width: containerSize.width)
                 }
                 .ignoresSafeArea()
+                .onAppear {
+                    guard !pages.isEmpty else { return }
+                    isRestoringWebtoonScroll = true
+                    let target = normalizedPageIndex(currentPageIndex)
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(target, anchor: .top)
+                        DispatchQueue.main.async {
+                            if isRestoringWebtoonScroll {
+                                currentPageIndex = target
+                                isRestoringWebtoonScroll = false
+                            }
+                        }
+                    }
+                }
                 .onChange(of: currentPageIndex) { _, newIdx in
                     if autoScrollEnabled {
                         withAnimation(.easeInOut(duration: 0.4)) {
@@ -209,12 +307,19 @@ public struct ReaderView: View {
             .ignoresSafeArea()
             .environment(\.layoutDirection, readingMode == .rtl ? .rightToLeft : .leftToRight)
             .onChange(of: currentPageIndex) { _, newValue in
-                store.updateProgress(manga: manga, chapter: chapter, pageIndex: newValue, totalPages: pages.count)
+                let normalized = normalizedPageIndex(newValue)
+                store.updateProgress(manga: manga, chapter: chapter, pageIndex: normalized, totalPages: pages.count)
+                if normalized != newValue {
+                    currentPageIndex = normalized
+                }
             }
 
         case .doublePage:
             let spreadIndices = stride(from: 0, to: pages.count, by: 2).map { $0 }
-            TabView(selection: $currentPageIndex) {
+            TabView(selection: Binding(
+                get: { normalizedPageIndex(currentPageIndex) },
+                set: { currentPageIndex = normalizedPageIndex($0) }
+            )) {
                 ForEach(spreadIndices, id: \.self) { startIdx in
                     HStack(spacing: 0) {
                         ReaderPageImage(manga: manga, chapter: chapter, page: pages[startIdx], zoomEnabled: true, targetWidth: containerSize.width / 2)
@@ -232,22 +337,29 @@ public struct ReaderView: View {
             .ignoresSafeArea()
             .environment(\.layoutDirection, .rightToLeft)
             .onChange(of: currentPageIndex) { _, newValue in
-                store.updateProgress(manga: manga, chapter: chapter, pageIndex: newValue, totalPages: pages.count)
+                let normalized = normalizedPageIndex(newValue)
+                store.updateProgress(manga: manga, chapter: chapter, pageIndex: normalized, totalPages: pages.count)
+                if normalized != newValue {
+                    currentPageIndex = normalized
+                }
             }
         }
     }
 
     private var hudOverlay: some View {
         VStack {
-            HStack {
+            HStack(spacing: 10) {
                 Button {
                     autoScrollEnabled = false
                     dismiss()
                 } label: {
                     Image(systemName: "xmark")
-                        .padding(10)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
                         .background(.ultraThinMaterial, in: Circle())
+                        .contentShape(Circle())
                 }
+                .accessibilityLabel("Close reader")
 
                 VStack(alignment: .leading) {
                     HStack(spacing: 4) {
@@ -256,34 +368,42 @@ public struct ReaderView: View {
                             .lineLimit(1)
                         if store.incognitoMode {
                             Image(systemName: "eye.slash.fill")
-                                .font(.caption2)
+                                .font(.caption)
                                 .foregroundStyle(.purple)
+                                .accessibilityHidden(true)
                         }
                     }
                     Text(chapter.title)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.8))
                         .lineLimit(1)
                 }
+                .accessibilityElement(children: .combine)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 Button {
                     Task { await runOCROnCurrentPage() }
                 } label: {
                     Image(systemName: "text.viewfinder")
-                        .padding(10)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
                         .background(.ultraThinMaterial, in: Circle())
+                        .contentShape(Circle())
                 }
+                .accessibilityLabel("Scan text on current page")
 
                 if readingMode == .webtoon {
                     Button {
                         autoScrollEnabled.toggle()
                     } label: {
                         Image(systemName: autoScrollEnabled ? "pause.circle.fill" : "play.circle")
-                            .padding(10)
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
                             .background(.ultraThinMaterial, in: Circle())
+                            .contentShape(Circle())
                     }
+                    .accessibilityLabel(autoScrollEnabled ? "Pause auto-scroll" : "Start auto-scroll")
                 }
 
                 Menu {
@@ -305,35 +425,52 @@ public struct ReaderView: View {
                     }
                 } label: {
                     Image(systemName: "book.pages")
-                        .padding(10)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
                         .background(.ultraThinMaterial, in: Circle())
+                        .contentShape(Circle())
                 }
+                .accessibilityLabel("Reading mode and reader options")
             }
-            .padding()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .foregroundStyle(.white)
-            .background(LinearGradient(colors: [.black.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom))
+            .background(
+                LinearGradient(
+                    colors: [.black.opacity(0.82), .black.opacity(0.4), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea(edges: .top)
+            )
 
             Spacer()
 
             if !pages.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     HStack {
                         if let previousChapter {
                             Button {
                                 autoScrollEnabled = false
                                 chapter = previousChapter
                             } label: {
-                                Label("Prev Ch.", systemImage: "chevron.left")
-                                    .font(.caption.weight(.semibold))
+                                Label("Prev", systemImage: "chevron.left")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .contentShape(Capsule())
                             }
+                            .accessibilityLabel("Previous chapter")
                         }
 
                         Spacer()
 
                         Text("Page \(min(currentPageIndex + 1, pages.count)) / \(pages.count)")
-                            .font(.caption.monospacedDigit())
+                            .font(.subheadline.monospacedDigit().weight(.medium))
                             .contentTransition(.numericText())
                             .animation(.spring(response: 0.25, dampingFraction: 0.8), value: currentPageIndex)
+                            .accessibilityLabel("Page \(min(currentPageIndex + 1, pages.count)) of \(pages.count)")
 
                         Spacer()
 
@@ -342,27 +479,59 @@ public struct ReaderView: View {
                                 autoScrollEnabled = false
                                 chapter = nextChapter
                             } label: {
-                                Label("Next Ch.", systemImage: "chevron.right")
-                                    .font(.caption.weight(.semibold))
+                                Label("Next", systemImage: "chevron.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .contentShape(Capsule())
                             }
+                            .accessibilityLabel("Next chapter")
                         }
                     }
                     .foregroundStyle(.white)
 
                     if pages.count > 1 {
-                        Slider(
-                            value: Binding(
-                                get: { Double(currentPageIndex) },
-                                set: { currentPageIndex = Int($0) }
-                            ),
-                            in: 0...Double(pages.count - 1),
-                            step: 1
-                        )
-                        .tint(.white)
+                        if readingMode == .doublePage {
+                            let spreadCount = (pages.count + 1) / 2
+                            Slider(
+                                value: Binding(
+                                    get: { Double(normalizedPageIndex(currentPageIndex) / 2) },
+                                    set: { currentPageIndex = normalizedPageIndex(Int($0) * 2) }
+                                ),
+                                in: 0...Double(max(spreadCount - 1, 0)),
+                                step: 1
+                            )
+                            .tint(.white)
+                            .accessibilityLabel("Page slider")
+                            .accessibilityValue("Page \(min(currentPageIndex + 1, pages.count)) of \(pages.count)")
+                        } else {
+                            Slider(
+                                value: Binding(
+                                    get: { Double(normalizedPageIndex(currentPageIndex)) },
+                                    set: { currentPageIndex = normalizedPageIndex(Int($0)) }
+                                ),
+                                in: 0...Double(pages.count - 1),
+                                step: 1
+                            )
+                            .tint(.white)
+                            .accessibilityLabel("Page slider")
+                            .accessibilityValue("Page \(min(currentPageIndex + 1, pages.count)) of \(pages.count)")
+                        }
                     }
                 }
-                .padding()
-                .background(LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom))
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+                .foregroundStyle(.white)
+                .background(
+                    LinearGradient(
+                        colors: [.clear, .black.opacity(0.5), .black.opacity(0.85)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea(edges: .bottom)
+                )
             }
         }
     }
@@ -373,9 +542,8 @@ public struct ReaderView: View {
 
         if chapter.sourceId == LocalArchiveService.localSourceId,
            let localPages = LocalArchiveService.loadLocalPages(mangaId: chapter.mangaId) {
-            self.pages = localPages
+            applyLoadedPages(localPages)
             self.isLoading = false
-            PageImageCache.shared.prefetch(pages: localPages, startingAt: currentPageIndex, chapter: chapter, count: 4)
             return
         }
 
@@ -387,16 +555,14 @@ public struct ReaderView: View {
         let localManifest = dir.appendingPathComponent("pages.json")
         if let data = try? Data(contentsOf: localManifest),
            let cached = try? JSONDecoder().decode([MangaPage].self, from: data) {
-            self.pages = cached
+            applyLoadedPages(cached)
             self.isLoading = false
-            PageImageCache.shared.prefetch(pages: cached, startingAt: currentPageIndex, chapter: chapter, count: 4)
             return
         }
 
         do {
             let loaded = try await ExtensionEngine.shared.getPages(sourceId: chapter.sourceId, chapterId: chapter.id)
-            self.pages = loaded
-            PageImageCache.shared.prefetch(pages: loaded, startingAt: currentPageIndex, chapter: chapter, count: 4)
+            applyLoadedPages(loaded)
         } catch {
             self.errorMessage = error.localizedDescription
         }
@@ -404,7 +570,7 @@ public struct ReaderView: View {
     }
 
     private func runOCROnCurrentPage() async {
-        guard currentPageIndex < pages.count else { return }
+        guard !pages.isEmpty, currentPageIndex >= 0, currentPageIndex < pages.count else { return }
         showOCRResults = true
         isRunningOCR = true
         let page = pages[currentPageIndex]
@@ -412,6 +578,39 @@ public struct ReaderView: View {
             ocrLines = await VisionService.recognizeText(in: uiImage)
         }
         isRunningOCR = false
+    }
+}
+
+/// Loads full chapter navigation for entry points (History/Updates) that only carry one chapter.
+struct ReaderChaptersLoader: View {
+    let manga: Manga
+    let chapter: Chapter
+    @State private var chapters: [Chapter]
+
+    init(manga: Manga, chapter: Chapter) {
+        self.manga = manga
+        self.chapter = chapter
+        self._chapters = State(initialValue: [chapter])
+    }
+
+    var body: some View {
+        ReaderView(manga: manga, chapter: chapter, allChapters: chapters)
+            .task(id: "\(chapter.sourceId)::\(chapter.mangaId)::\(chapter.id)") {
+                guard chapter.sourceId != LocalArchiveService.localSourceId,
+                      let loaded = try? await ExtensionEngine.shared.getChapters(
+                          sourceId: chapter.sourceId,
+                          mangaId: chapter.mangaId
+                      ),
+                      !loaded.isEmpty else { return }
+                var combined = loaded
+                if !combined.contains(where: { $0.id == chapter.id }) {
+                    combined.append(chapter)
+                }
+                let sorted = combined.sortedForReading()
+                if sorted.map(\.id) != chapters.map(\.id) {
+                    chapters = sorted
+                }
+            }
     }
 }
 
@@ -426,12 +625,18 @@ private struct ReaderPageImage: View {
     @State private var isLoading = true
     @State private var loadFailed = false
     @State private var retryToken = 0
+    @Environment(\.displayScale) private var displayScale
+
+    private var maxPixelWidth: Int? {
+        guard !zoomEnabled else { return nil }
+        return max(1, Int((targetWidth * displayScale).rounded()))
+    }
 
     var body: some View {
         Group {
             if let loadedImage {
                 if zoomEnabled {
-                    ZoomableImageView(image: loadedImage)
+                    ZoomableImageView(image: loadedImage, accessibilityLabel: "Page \(page.index + 1)")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     let ratio = loadedImage.size.height / max(loadedImage.size.width, 1)
@@ -439,26 +644,27 @@ private struct ReaderPageImage: View {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: targetWidth, height: targetWidth * ratio)
+                        .accessibilityLabel("Page \(page.index + 1)")
                 }
             } else if loadFailed {
                 VStack(spacing: 10) {
                     Image(systemName: "photo.badge.exclamationmark")
                         .font(.title2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.8))
                     Text("Page \(page.index + 1) failed to load")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.9))
                     if let host = URL(string: page.imageURL)?.host {
                         Text(host)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.65))
                     }
                     Button("Retry") {
                         retryToken += 1
                     }
-                    .font(.caption.weight(.semibold))
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .controlSize(.large)
+                    .accessibilityLabel("Retry loading page \(page.index + 1)")
                 }
                 .frame(width: zoomEnabled ? nil : targetWidth, height: 320)
                 .frame(maxWidth: .infinity)
@@ -468,13 +674,18 @@ private struct ReaderPageImage: View {
                     .fill(.black)
                     .frame(width: zoomEnabled ? nil : targetWidth, height: 380)
                     .frame(maxWidth: .infinity)
-                    .overlay(ProgressView().tint(.white))
+                    .overlay(
+                        ProgressView()
+                            .tint(.white)
+                            .accessibilityLabel("Loading page \(page.index + 1)")
+                    )
             }
         }
-        .task(id: "\(page.id)-\(retryToken)") {
+        .task(id: "\(page.id)-\(retryToken)-\(maxPixelWidth ?? 0)") {
             isLoading = true
             loadFailed = false
-            let img = await PageImageCache.shared.image(for: page, chapter: chapter)
+            let img = await PageImageCache.shared.image(for: page, chapter: chapter, maxPixelWidth: maxPixelWidth)
+            guard !Task.isCancelled else { return }
             loadedImage = img
             loadFailed = (img == nil)
             isLoading = false
@@ -497,6 +708,7 @@ private final class FullFitScrollView: UIScrollView {
 
 private struct ZoomableImageView: UIViewRepresentable {
     let image: UIImage
+    let accessibilityLabel: String
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -517,6 +729,9 @@ private struct ZoomableImageView: UIViewRepresentable {
         imageView.contentMode = .scaleAspectFit
         imageView.frame = scrollView.bounds
         imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imageView.isAccessibilityElement = true
+        imageView.accessibilityTraits = .image
+        imageView.accessibilityLabel = accessibilityLabel
         scrollView.addSubview(imageView)
         scrollView.fittedImageView = imageView
         context.coordinator.imageView = imageView

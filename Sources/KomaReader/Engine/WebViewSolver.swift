@@ -23,6 +23,7 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
     private var targetSelector: String?
     private var activeWaitSeconds: TimeInterval = 12
     private var isFetching = false
+    private var requestID = UUID()
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     private override init() {
@@ -45,6 +46,8 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
             }
         }
 
+        requestID = UUID()
+        let currentRequestID = requestID
         timeoutTask?.cancel()
         cleanupWebView()
         targetSelector = waitForSelector
@@ -71,11 +74,20 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
             request.setValue(Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
             webView.load(request)
 
-            timeoutTask = Task { @MainActor [weak self] in
+            timeoutTask = Task { @MainActor [weak self, weak webView] in
                 try? await Task.sleep(for: .seconds(waitSeconds))
-                guard let self, let activeContinuation = self.continuation else { return }
+                guard !Task.isCancelled,
+                      let self,
+                      let webView,
+                      self.requestID == currentRequestID,
+                      self.activeWebView === webView,
+                      let activeContinuation = self.continuation else { return }
                 let html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
                 await self.syncCookies(for: webView.url ?? url)
+                guard !Task.isCancelled,
+                      self.requestID == currentRequestID,
+                      self.activeWebView === webView,
+                      self.continuation != nil else { return }
                 if Self.isVerificationPage(html) {
                     self.pendingChallengeURL = webView.url ?? url
                 }
@@ -149,13 +161,19 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor [weak self] in
-            guard let self, self.continuation != nil else { return }
+        guard webView === activeWebView, continuation != nil else { return }
+        let currentRequestID = requestID
+        Task { @MainActor [weak self, weak webView] in
+            guard let self,
+                  let webView,
+                  self.requestID == currentRequestID,
+                  self.activeWebView === webView,
+                  self.continuation != nil else { return }
             var html = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
 
-            if Self.isVerificationPage(html) {
+            let verificationURL: URL? = Self.isVerificationPage(html) ? webView.url : nil
+            if verificationURL != nil {
                 // Leave the challenge for the user to complete in InteractiveWebViewSheet.
-                self.pendingChallengeURL = webView.url
             } else if let selector = self.targetSelector, !selector.isEmpty {
                 let encodedSelector = (try? String(data: JSONEncoder().encode(selector), encoding: .utf8)) ?? "\"\""
                 let deadline = Date().addingTimeInterval(min(self.activeWaitSeconds, 10))
@@ -173,20 +191,26 @@ public final class WebViewSolver: NSObject, WKNavigationDelegate {
             }
 
             await self.syncCookies(for: webView.url)
-            if let activeContinuation = self.continuation {
-                self.timeoutTask?.cancel()
-                self.continuation = nil
-                self.cleanupWebView()
-                activeContinuation.resume(returning: html)
+            guard self.requestID == currentRequestID,
+                  self.activeWebView === webView,
+                  let activeContinuation = self.continuation else { return }
+            if let verificationURL {
+                self.pendingChallengeURL = verificationURL
             }
+            self.timeoutTask?.cancel()
+            self.continuation = nil
+            self.cleanupWebView()
+            activeContinuation.resume(returning: html)
         }
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard webView === activeWebView else { return }
         finishWithEmpty()
     }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === activeWebView else { return }
         finishWithEmpty()
     }
 

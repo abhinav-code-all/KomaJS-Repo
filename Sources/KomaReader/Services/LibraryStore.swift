@@ -22,6 +22,9 @@ public final class LibraryStore {
     public var history: [HistoryEntry] = []
     public var updates: [UpdateEntry] = []
     public var knownChapterKeys: Set<String> = []
+    /// Transient result of the most recent `refreshLibraryUpdates()` call (not persisted).
+    public private(set) var lastRefreshFailedCount: Int = 0
+    public private(set) var lastRefreshError: String?
 
     public var autoBackupEnabled: Bool = true
     public var lastAutoBackupAt: Date?
@@ -43,7 +46,11 @@ public final class LibraryStore {
     private let extensionsDirURL: URL
     private let scriptsDirURL: URL
     private let reposFileURL: URL
-    private let learnedFiltersFileURL: URL
+    private let learnedFiltersDirURL: URL
+    private let legacyLearnedFiltersFileURL: URL
+    private let saveQueue = DispatchQueue(label: "com.komareader.librarystore.save", qos: .utility)
+    private var pendingSaveTask: Task<Void, Never>?
+    private var learnedFilterSaveTasks: [String: Task<Void, Never>] = [:]
 
     public struct LearnedFilterSet: Codable, Sendable {
         public var tags: Set<String> = []
@@ -51,11 +58,28 @@ public final class LibraryStore {
         public var themes: Set<String> = []
         public var artists: Set<String> = []
         public var groups: Set<String> = []
+        public var parodies: Set<String> = []
+        public var lastDirectorySyncAt: Date?
 
         public init() {}
+
+        enum CodingKeys: String, CodingKey {
+            case tags, genres, themes, artists, groups, parodies, lastDirectorySyncAt
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.tags = try c.decodeIfPresent(Set<String>.self, forKey: .tags) ?? []
+            self.genres = try c.decodeIfPresent(Set<String>.self, forKey: .genres) ?? []
+            self.themes = try c.decodeIfPresent(Set<String>.self, forKey: .themes) ?? []
+            self.artists = try c.decodeIfPresent(Set<String>.self, forKey: .artists) ?? []
+            self.groups = try c.decodeIfPresent(Set<String>.self, forKey: .groups) ?? []
+            self.parodies = try c.decodeIfPresent(Set<String>.self, forKey: .parodies) ?? []
+            self.lastDirectorySyncAt = try c.decodeIfPresent(Date.self, forKey: .lastDirectorySyncAt)
+        }
     }
 
-    private struct PersistedState: Codable {
+    private struct PersistedState: Codable, Sendable {
         var library: [Manga]
         var sources: [ExtensionSource]
         var repoURLs: [String]
@@ -87,21 +111,129 @@ public final class LibraryStore {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? docs
         let extDir = appSupport.appendingPathComponent("KomaExtensions", isDirectory: true)
         let scriptsDir = extDir.appendingPathComponent("scripts", isDirectory: true)
+        let learnedDir = appSupport.appendingPathComponent("KomaReader/LearnedFilters", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: scriptsDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: learnedDir, withIntermediateDirectories: true)
         self.stateFileURL = dir.appendingPathComponent("state.json")
         self.backupsDirURL = backups
         self.extensionsDirURL = extDir
         self.scriptsDirURL = scriptsDir
         self.reposFileURL = extDir.appendingPathComponent("repos.json")
-        self.learnedFiltersFileURL = extDir.appendingPathComponent("learned_filters.json")
-        load()
-        loadSavedRepos()
-        loadLearnedFilters()
+        self.learnedFiltersDirURL = learnedDir
+        self.legacyLearnedFiltersFileURL = extDir.appendingPathComponent("learned_filters.json")
+    }
+
+    private var didHydratePersistedState = false
+
+    private struct BootData: Sendable {
+        var state: PersistedState?
+        var savedRepos: [SavedRepo]
+        var learnedFilters: [String: LearnedFilterSet]
+        var migratedLearnedFilterSourceIds: [String]
+    }
+
+    /// Reads and decodes persisted state, repos, and learned filters off the main actor.
+    private func hydrateIfNeeded() async {
+        guard !didHydratePersistedState else { return }
+        let stateFileURL = self.stateFileURL
+        let reposFileURL = self.reposFileURL
+        let learnedDirURL = self.learnedFiltersDirURL
+        let legacyURL = self.legacyLearnedFiltersFileURL
+        let scriptsDirURL = self.scriptsDirURL
+        let builtIns = BuiltInExtensions.all
+        let boot = await Task.detached(priority: .userInitiated) {
+            Self.loadBootData(
+                stateFileURL: stateFileURL,
+                reposFileURL: reposFileURL,
+                learnedDirURL: learnedDirURL,
+                legacyURL: legacyURL,
+                scriptsDirURL: scriptsDirURL,
+                builtIns: builtIns
+            )
+        }.value
+        if let decoded = boot.state {
+            applyPersistedState(decoded)
+        }
+        self.savedRepos = boot.savedRepos
+        self.learnedFilters = boot.learnedFilters
+        didHydratePersistedState = true
+        for sourceId in boot.migratedLearnedFilterSourceIds {
+            scheduleSaveLearnedFilters(sourceId: sourceId)
+        }
+    }
+
+    private nonisolated static func loadBootData(
+        stateFileURL: URL,
+        reposFileURL: URL,
+        learnedDirURL: URL,
+        legacyURL: URL,
+        scriptsDirURL: URL,
+        builtIns: [ExtensionSource]
+    ) -> BootData {
+        var state: PersistedState?
+        if let data = try? Data(contentsOf: stateFileURL),
+           var decoded = try? JSONDecoder().decode(PersistedState.self, from: data) {
+            decoded.sources = decoded.sources.map { source in
+                if !source.script.isEmpty { return source }
+                var hydrated = source
+                if source.isBuiltIn {
+                    hydrated.script = builtIns.first(where: { $0.id == source.id })?.script ?? ""
+                } else if ExtensionEngine.isValidSourceId(source.id) {
+                    let fileURL = scriptsDirURL.appendingPathComponent("\(source.id).js")
+                    if let scriptData = try? Data(contentsOf: fileURL),
+                       let text = String(data: scriptData, encoding: .utf8) {
+                        hydrated.script = text
+                    }
+                }
+                return hydrated
+            }
+            state = decoded
+        }
+        var repos: [SavedRepo] = []
+        if let data = try? Data(contentsOf: reposFileURL),
+           let decoded = try? JSONDecoder().decode([SavedRepo].self, from: data) {
+            repos = decoded
+        }
+        var learned: [String: LearnedFilterSet] = [:]
+        if let urls = try? FileManager.default.contentsOfDirectory(
+            at: learnedDirURL,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) {
+            for url in urls where url.pathExtension.lowercased() == "json" {
+                let sourceId = url.deletingPathExtension().lastPathComponent
+                guard ExtensionEngine.isValidSourceId(sourceId),
+                      let data = try? Data(contentsOf: url),
+                      let decoded = try? JSONDecoder().decode(LearnedFilterSet.self, from: data) else {
+                    continue
+                }
+                learned[sourceId] = decoded
+            }
+        }
+        var migrated: [String] = []
+        if let data = try? Data(contentsOf: legacyURL),
+           let legacy = try? JSONDecoder().decode([String: LearnedFilterSet].self, from: data) {
+            for (sourceId, set) in legacy where learned[sourceId] == nil {
+                guard ExtensionEngine.isValidSourceId(sourceId) else { continue }
+                learned[sourceId] = set
+                migrated.append(sourceId)
+            }
+            if !migrated.isEmpty {
+                try? FileManager.default.removeItem(at: legacyURL)
+            }
+        }
+        return BootData(
+            state: state,
+            savedRepos: repos,
+            learnedFilters: learned,
+            migratedLearnedFilterSourceIds: migrated
+        )
     }
 
     public func bootstrapExtensions() async {
+        await hydrateIfNeeded()
         // Ensure all built-in extensions are present; never overwrite a newer repo-installed override!
         for builtIn in BuiltInExtensions.all {
             if let idx = sources.firstIndex(where: { $0.id == builtIn.id }) {
@@ -147,69 +279,179 @@ public final class LibraryStore {
         }
     }
 
+    /// Minimum popularity count for a counted directory entry to be learned.
+    public nonisolated static let minTagCount = 10
+
+    /// Caps uncounted harvested tags/artists/groups per source to keep JSON files small.
+    public nonisolated static let maxUncountedFilterEntries = 2000
+
+    /// Legacy entries without counts are kept; counted entries must exceed `minTagCount`.
+    public nonisolated static func shouldLearnFilter(count: Int?) -> Bool {
+        guard let count else { return true }
+        return count > minTagCount
+    }
+
+    /// Cleans a harvested label without touching titles ending in a single digit
+    /// such as "Persona 5", "ToHeart2", or "Street Fighter 6".
+    public nonisolated static func cleanedFilterName(_ raw: String) -> String {
+        raw.replacingOccurrences(
+            of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]|\d[\d,.]*\d)\s*$"#,
+            with: "",
+            options: .regularExpression
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Merges two filter lists case-insensitively, preserving the first spelling seen.
+    public nonisolated static func mergedCaseInsensitive(_ base: [String], _ additions: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in base + additions {
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { continue }
+            if seen.insert(value.lowercased()).inserted {
+                result.append(value)
+            }
+        }
+        return result
+    }
+
+    private nonisolated static func mergeLearnedFilters(
+        existing: Set<String>,
+        incoming: [String],
+        counts: [String: Int],
+        uncountedCap: Int?
+    ) -> Set<String> {
+        var result = Set<String>()
+        var seen = Set<String>()
+        for raw in existing.sorted() {
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard value.count > 1, value.count < 48 else { continue }
+            if seen.insert(value.lowercased()).inserted {
+                result.insert(value)
+            }
+        }
+        var uncountedTotal = result.count
+        for raw in incoming {
+            let value = cleanedFilterName(raw)
+            guard value.count > 1, value.count < 48 else { continue }
+            let key = value.lowercased()
+            if let count = counts[key] ?? counts[raw.lowercased()] {
+                guard shouldLearnFilter(count: count) else { continue }
+                if seen.insert(key).inserted {
+                    result.insert(value)
+                }
+            } else {
+                guard !seen.contains(key) else { continue }
+                if let uncountedCap, uncountedTotal >= uncountedCap { continue }
+                if seen.insert(key).inserted {
+                    result.insert(value)
+                    uncountedTotal += 1
+                }
+            }
+        }
+        return result
+    }
+
     public func recordLearnedFilters(
         sourceId: String,
         tags: [String] = [],
         genres: [String] = [],
         themes: [String] = [],
         artists: [String] = [],
-        groups: [String] = []
+        groups: [String] = [],
+        parodies: [String] = [],
+        counts: [String: Int] = [:]
     ) {
+        guard ExtensionEngine.isValidSourceId(sourceId) else { return }
         var set = learnedFilters[sourceId] ?? LearnedFilterSet()
-        let clean: ([String]) -> [String] = { list in
-            list.map {
-                $0.replacingOccurrences(of: #"\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$"#, with: "", options: .regularExpression)
-                  .trimmingCharacters(in: .whitespacesAndNewlines)
-            }.filter { $0.count > 1 && $0.count < 48 }
-        }
-        let prevCount = set.tags.count + set.genres.count + set.themes.count + set.artists.count + set.groups.count
-        set.tags.formUnion(clean(tags))
-        set.genres.formUnion(clean(genres))
-        set.themes.formUnion(clean(themes))
-        set.artists.formUnion(clean(artists))
-        set.groups.formUnion(clean(groups))
-        let newCount = set.tags.count + set.genres.count + set.themes.count + set.artists.count + set.groups.count
+        let normalizedCounts = Dictionary(
+            counts.map { ($0.key.lowercased(), $0.value) },
+            uniquingKeysWith: { _, last in last }
+        )
+        let prevCount = set.tags.count + set.genres.count + set.themes.count + set.artists.count + set.groups.count + set.parodies.count
+        let cap = Self.maxUncountedFilterEntries
+        set.tags = Self.mergeLearnedFilters(existing: set.tags, incoming: tags, counts: normalizedCounts, uncountedCap: cap)
+        set.genres = Self.mergeLearnedFilters(existing: set.genres, incoming: genres, counts: normalizedCounts, uncountedCap: nil)
+        set.themes = Self.mergeLearnedFilters(existing: set.themes, incoming: themes, counts: normalizedCounts, uncountedCap: nil)
+        set.artists = Self.mergeLearnedFilters(existing: set.artists, incoming: artists, counts: normalizedCounts, uncountedCap: cap)
+        set.groups = Self.mergeLearnedFilters(existing: set.groups, incoming: groups, counts: normalizedCounts, uncountedCap: cap)
+        set.parodies = Self.mergeLearnedFilters(existing: set.parodies, incoming: parodies, counts: normalizedCounts, uncountedCap: nil)
+        let newCount = set.tags.count + set.genres.count + set.themes.count + set.artists.count + set.groups.count + set.parodies.count
         if newCount > prevCount {
             learnedFilters[sourceId] = set
-            saveLearnedFilters()
+            scheduleSaveLearnedFilters(sourceId: sourceId)
         }
+    }
+
+    public func directorySyncDate(for sourceId: String) -> Date? {
+        learnedFilters[sourceId]?.lastDirectorySyncAt
+    }
+
+    public func markDirectorySynced(sourceId: String) {
+        guard ExtensionEngine.isValidSourceId(sourceId) else { return }
+        var set = learnedFilters[sourceId] ?? LearnedFilterSet()
+        set.lastDirectorySyncAt = Date()
+        learnedFilters[sourceId] = set
+        scheduleSaveLearnedFilters(sourceId: sourceId)
+    }
+
+    public func learnedTags(for sourceId: String) -> [String] {
+        Array(learnedFilters[sourceId]?.tags ?? []).sorted()
     }
 
     public func mergedSchema(_ base: ExtensionFilterSchema, sourceId: String) -> ExtensionFilterSchema {
         guard let learned = learnedFilters[sourceId] else { return base }
         var out = base
-        if !learned.tags.isEmpty {
-            out.tags = Array(Set((out.tags ?? []) + Array(learned.tags))).sorted()
+        // Custom-site schemas may start with [] (wired but not yet harvested);
+        // nil on built-ins means the bucket is genuinely unsupported and stays hidden.
+        let isCustomSource = sourceId.hasPrefix("custom.")
+        let merge: ([String]?, Set<String>) -> [String]? = { current, additions in
+            guard !additions.isEmpty else { return current }
+            return Self.mergedCaseInsensitive(current ?? [], Array(additions).sorted()).sorted()
+        }
+        if out.tags != nil || isCustomSource {
+            out.tags = merge(out.tags, learned.tags)
+        }
+        if out.artists != nil || out.supportsArtistAutocomplete {
+            out.artists = merge(out.artists, learned.artists)
+        }
+        if out.groups != nil || out.supportsGroupAutocomplete {
+            out.groups = merge(out.groups, learned.groups)
+        }
+        if out.parodies != nil || out.supportsParodyAutocomplete {
+            out.parodies = merge(out.parodies, learned.parodies)
         }
         if !out.isDoujinshiSource {
-            if !learned.genres.isEmpty {
-                out.genres = Array(Set((out.genres ?? []) + Array(learned.genres))).sorted()
+            if out.genres != nil || isCustomSource {
+                out.genres = merge(out.genres, learned.genres)
             }
-            if !learned.themes.isEmpty {
-                out.themes = Array(Set((out.themes ?? []) + Array(learned.themes))).sorted()
+            if out.themes != nil || isCustomSource {
+                out.themes = merge(out.themes, learned.themes)
             }
-        }
-        if !learned.artists.isEmpty {
-            out.artists = Array(Set((out.artists ?? []) + Array(learned.artists))).sorted()
-        }
-        if !learned.groups.isEmpty {
-            out.groups = Array(Set((out.groups ?? []) + Array(learned.groups))).sorted()
         }
         return out
     }
 
-    private func saveLearnedFilters() {
-        if let data = try? JSONEncoder().encode(learnedFilters) {
-            try? data.write(to: learnedFiltersFileURL, options: .atomic)
+    /// Debounced per-source persistence under `Application Support/KomaReader/LearnedFilters/<sourceId>.json`.
+    private func scheduleSaveLearnedFilters(sourceId: String) {
+        guard ExtensionEngine.isValidSourceId(sourceId), let snapshot = learnedFilters[sourceId] else { return }
+        learnedFilterSaveTasks[sourceId]?.cancel()
+        let dir = learnedFiltersDirURL
+        let queue = saveQueue
+        learnedFilterSaveTasks[sourceId] = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let url = dir.appendingPathComponent("\(sourceId).json")
+            queue.async {
+                if let data = try? JSONEncoder().encode(snapshot) {
+                    try? data.write(to: url, options: .atomic)
+                }
+            }
         }
-    }
-
-    private func loadLearnedFilters() {
-        guard let data = try? Data(contentsOf: learnedFiltersFileURL),
-              let decoded = try? JSONDecoder().decode([String: LearnedFilterSet].self, from: data) else {
-            return
-        }
-        self.learnedFilters = decoded
     }
 
     public func isInLibrary(_ manga: Manga) -> Bool {
@@ -284,12 +526,22 @@ public final class LibraryStore {
             }
         }
         if let idx = library.firstIndex(where: { $0.compositeKey == manga.compositeKey }) {
-            library[idx].lastReadChapterId = chapter.id
-            library[idx].lastReadAt = Date()
+            let needsLibraryTouch = library[idx].lastReadChapterId != chapter.id
+                || Date().timeIntervalSince(library[idx].lastReadAt ?? .distantPast) > 5
+            if needsLibraryTouch {
+                library[idx].lastReadChapterId = chapter.id
+                library[idx].lastReadAt = Date()
+            }
         }
         lastReadChapterMap[manga.compositeKey] = chapter.id
         if !incognitoMode {
-            recordHistory(manga: manga, chapter: chapter)
+            let firstHistory = history.first
+            let needsHistoryUpdate = firstHistory?.manga.compositeKey != manga.compositeKey
+                || firstHistory?.chapter.id != chapter.id
+                || Date().timeIntervalSince(firstHistory?.readAt ?? .distantPast) > 30
+            if needsHistoryUpdate {
+                recordHistory(manga: manga, chapter: chapter)
+            }
         }
         save()
     }
@@ -391,24 +643,38 @@ public final class LibraryStore {
 
     public func refreshLibraryUpdates() async -> Int {
         var newCount = 0
+        var failedCount = 0
+        var firstError: String?
         for manga in library {
-            guard let chapters = try? await ExtensionEngine.shared.getChapters(sourceId: manga.sourceId, mangaId: manga.id) else {
+            let chapters: [Chapter]
+            do {
+                chapters = try await ExtensionEngine.shared.getChapters(sourceId: manga.sourceId, mangaId: manga.id)
+            } catch {
+                failedCount += 1
+                if firstError == nil { firstError = error.localizedDescription }
                 continue
             }
-            for ch in chapters.prefix(5) {
-                let key = "\(ch.sourceId)::\(ch.id)"
-                if !knownChapterKeys.contains(key) {
-                    knownChapterKeys.insert(key)
-                    if !isChapterRead(ch) {
-                        updates.insert(UpdateEntry(manga: manga, chapter: ch, discoveredAt: Date()), at: 0)
-                        newCount += 1
-                    }
+            guard !chapters.isEmpty else { continue }
+            // Process the full newest-first chapter list (not just the latest 5) so a
+            // >5 chapter batch upload is never silently dropped.
+            let sortedChapters = chapters.sortedForReading()
+            let allKeys = sortedChapters.map { "\($0.sourceId)::\($0.id)" }
+            let isFirstSnapshot = !allKeys.contains { knownChapterKeys.contains($0) }
+            for (ch, key) in zip(sortedChapters, allKeys) where !knownChapterKeys.contains(key) {
+                knownChapterKeys.insert(key)
+                if isFirstSnapshot { continue }
+                if !isChapterRead(ch) {
+                    updates.insert(UpdateEntry(manga: manga, chapter: ch, discoveredAt: Date()), at: 0)
+                    newCount += 1
                 }
             }
         }
+        updates.sort { $0.discoveredAt > $1.discoveredAt }
         if updates.count > 200 {
             updates = Array(updates.prefix(200))
         }
+        lastRefreshFailedCount = failedCount
+        lastRefreshError = failedCount > 0 ? (firstError ?? "Could not check \(failedCount) source(s).") : nil
         save()
         return newCount
     }
@@ -430,8 +696,9 @@ public final class LibraryStore {
 
     public func removeSource(_ source: ExtensionSource) async {
         await ExtensionEngine.shared.unregister(sourceId: source.id)
-        let fileURL = scriptsDirURL.appendingPathComponent("\(source.id).js")
-        try? FileManager.default.removeItem(at: fileURL)
+        if let fileURL = scriptFileURL(for: source.id) {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
         sources.removeAll(where: { $0.id == source.id })
         save()
     }
@@ -482,12 +749,18 @@ public final class LibraryStore {
         save()
     }
 
-    public func refreshAllRepos() async {
+    @discardableResult
+    public func refreshAllRepos() async -> String? {
+        var failures: [String] = []
         for repo in savedRepos {
-            if let url = URL(string: repo.url) {
-                _ = try? await addOrRefreshRepo(url: url)
+            guard let url = URL(string: repo.url) else { continue }
+            do {
+                _ = try await addOrRefreshRepo(url: url)
+            } catch {
+                failures.append("\(repo.name): \(error.localizedDescription)")
             }
         }
+        return failures.isEmpty ? nil : failures.joined(separator: "\n")
     }
 
     public func installOrUpdate(entry: RepoSourceEntry) async throws {
@@ -495,8 +768,13 @@ public final class LibraryStore {
         try await addOrUpdateSource(source)
     }
 
+    private func scriptFileURL(for sourceId: String) -> URL? {
+        guard ExtensionEngine.isValidSourceId(sourceId) else { return nil }
+        return scriptsDirURL.appendingPathComponent("\(sourceId).js")
+    }
+
     private func persistScript(_ source: ExtensionSource) {
-        let fileURL = scriptsDirURL.appendingPathComponent("\(source.id).js")
+        guard let fileURL = scriptFileURL(for: source.id) else { return }
         try? Data(source.script.utf8).write(to: fileURL, options: .atomic)
     }
 
@@ -504,14 +782,6 @@ public final class LibraryStore {
         if let data = try? JSONEncoder().encode(savedRepos) {
             try? data.write(to: reposFileURL, options: .atomic)
         }
-    }
-
-    private func loadSavedRepos() {
-        guard let data = try? Data(contentsOf: reposFileURL),
-              let decoded = try? JSONDecoder().decode([SavedRepo].self, from: data) else {
-            return
-        }
-        self.savedRepos = decoded
     }
 
     // MARK: - Backup, Auto-Backup & Tachimanga/Suwayomi Import
@@ -527,7 +797,7 @@ public final class LibraryStore {
         // 1. Try KomaReader native JSON backup
         if let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) {
             self.library = decoded.library
-            self.sources = decoded.sources
+            self.sources = hydratedSources(decoded.sources)
             self.repoURLs = decoded.repoURLs
             if let cats = decoded.categories, !cats.isEmpty { self.categories = cats }
             self.defaultReadingMode = decoded.defaultReadingMode
@@ -566,28 +836,41 @@ public final class LibraryStore {
     }
 
     public func performAutoBackupIfNeeded(force: Bool = false) {
-        guard autoBackupEnabled || force else { return }
+        guard didHydratePersistedState, autoBackupEnabled || force else { return }
         if !force, let last = lastAutoBackupAt, Date().timeIntervalSince(last) < 60 * 60 * 12 {
             return
         }
         guard !library.isEmpty || force else { return }
-        guard let data = try? exportBackupData() else { return }
-
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withFullDate, .withTime]
-        let stamp = formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let snapshot = makePersistedState()
+        let stamp = Self.backupTimestamp()
         let fileURL = backupsDirURL.appendingPathComponent("AutoBackup-\(stamp).json")
-        try? data.write(to: fileURL, options: .atomic)
+        let backupsDir = backupsDirURL
         lastAutoBackupAt = Date()
-
-        // Keep only the 5 most recent auto-backups
-        let existing = listAutoBackups()
-        if existing.count > 5 {
-            for oldURL in existing.dropFirst(5) {
-                try? FileManager.default.removeItem(at: oldURL)
+        saveQueue.async {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? encoder.encode(snapshot) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
+            let urls = (try? FileManager.default.contentsOfDirectory(
+                at: backupsDir,
+                includingPropertiesForKeys: nil,
+                options: .skipsHiddenFiles
+            )) ?? []
+            let existing = urls.sorted { $0.lastPathComponent > $1.lastPathComponent }
+            if existing.count > 5 {
+                for oldURL in existing.dropFirst(5) {
+                    try? FileManager.default.removeItem(at: oldURL)
+                }
             }
         }
         save()
+    }
+
+    private nonisolated static func backupTimestamp() -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withFullDate, .withTime]
+        return formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
     }
 
     public func listAutoBackups() -> [URL] {
@@ -610,10 +893,15 @@ public final class LibraryStore {
         save()
     }
 
-    private func makePersistedState() -> PersistedState {
-        PersistedState(
+    private func makePersistedState(includeScripts: Bool = true) -> PersistedState {
+        let persistedSources = includeScripts ? sources : sources.map { source in
+            var stripped = source
+            stripped.script = ""
+            return stripped
+        }
+        return PersistedState(
             library: library,
-            sources: sources,
+            sources: persistedSources,
             repoURLs: repoURLs,
             categories: categories,
             defaultReadingMode: defaultReadingMode,
@@ -638,19 +926,75 @@ public final class LibraryStore {
     }
 
     public func save() {
-        let state = makePersistedState()
-        if let data = try? JSONEncoder().encode(state) {
-            try? data.write(to: stateFileURL, options: .atomic)
+        guard didHydratePersistedState else { return }
+        pendingSaveTask?.cancel()
+        pendingSaveTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            let snapshot = self.makePersistedState(includeScripts: false)
+            let url = self.stateFileURL
+            self.saveQueue.async {
+                if let data = try? JSONEncoder().encode(snapshot) {
+                    try? data.write(to: url, options: .atomic)
+                }
+            }
         }
     }
 
-    private func load() {
-        guard let data = try? Data(contentsOf: stateFileURL),
-              let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) else {
-            return
+    /// Flushes any debounced state and learned-filter writes immediately.
+    /// Call on `scenePhase == .background` / `.inactive` so pending changes are never lost.
+    public func flushPendingSaves() {
+        guard didHydratePersistedState else { return }
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        let snapshot = makePersistedState(includeScripts: false)
+        let stateURL = stateFileURL
+        saveQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: stateURL, options: .atomic)
+            }
         }
+
+        let pendingIds = Set(learnedFilterSaveTasks.keys)
+        for task in learnedFilterSaveTasks.values {
+            task.cancel()
+        }
+        learnedFilterSaveTasks.removeAll()
+        let dir = learnedFiltersDirURL
+        let queue = saveQueue
+        for sourceId in pendingIds {
+            guard let snapshot = learnedFilters[sourceId] else { continue }
+            let url = dir.appendingPathComponent("\(sourceId).json")
+            queue.async {
+                if let data = try? JSONEncoder().encode(snapshot) {
+                    try? data.write(to: url, options: .atomic)
+                }
+            }
+        }
+    }
+
+    private func hydratedSources(_ decodedSources: [ExtensionSource]) -> [ExtensionSource] {
+        decodedSources.map { source in
+            if !source.script.isEmpty { return source }
+            var hydrated = source
+            if source.isBuiltIn {
+                hydrated.script = BuiltInExtensions.all.first(where: { $0.id == source.id })?.script ?? ""
+            } else if let fileURL = scriptFileURL(for: source.id) {
+                if let data = try? Data(contentsOf: fileURL), let text = String(data: data, encoding: .utf8) {
+                    hydrated.script = text
+                }
+            }
+            return hydrated
+        }
+    }
+
+    private func applyPersistedState(_ decoded: PersistedState) {
         self.library = decoded.library
-        self.sources = decoded.sources
+        self.sources = hydratedSources(decoded.sources)
         self.repoURLs = decoded.repoURLs
         if let cats = decoded.categories, !cats.isEmpty { self.categories = cats }
         self.defaultReadingMode = decoded.defaultReadingMode

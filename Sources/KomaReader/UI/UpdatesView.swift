@@ -11,19 +11,55 @@ public struct UpdatesView: View {
         NavigationStack {
             Group {
                 if store.updates.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Chapter Updates Yet", systemImage: "bell.slash")
-                    } description: {
-                        Text("Check your saved library manga for newly released chapters.")
-                    } actions: {
-                        Button("Check for Updates") {
-                            Task { await refresh() }
+                    if store.lastRefreshError != nil && !store.library.isEmpty {
+                        ContentUnavailableView {
+                            Label("Couldn't Check Updates", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(store.lastRefreshError ?? "One or more sources failed to respond.")
+                        } actions: {
+                            Button("Retry") {
+                                Task { await refresh() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isRefreshing)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isRefreshing || store.library.isEmpty)
+                    } else {
+                        ContentUnavailableView {
+                            Label("No Chapter Updates Yet", systemImage: "bell.slash")
+                        } description: {
+                            Text("Check your saved library manga for newly released chapters.")
+                        } actions: {
+                            Button("Check for Updates") {
+                                Task { await refresh() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isRefreshing || store.library.isEmpty)
+                        }
                     }
                 } else {
                     List {
+                        if let refreshError = store.lastRefreshError {
+                            Section {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.orange)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("\(store.lastRefreshFailedCount) source(s) failed to refresh")
+                                            .font(.subheadline.weight(.semibold))
+                                        Text(refreshError)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Button("Retry") {
+                                            Task { await refresh() }
+                                        }
+                                        .font(.subheadline.weight(.semibold))
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.large)
+                                        .disabled(isRefreshing)
+                                    }
+                                }
+                            }
+                        }
                         ForEach(store.updates) { entry in
                             Button {
                                 selectedEntry = entry
@@ -42,12 +78,13 @@ public struct UpdatesView: View {
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                         Text(entry.discoveredAt, style: .relative)
-                                            .font(.caption2)
-                                            .foregroundStyle(.tertiary)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     Image(systemName: "play.circle.fill")
                                         .foregroundStyle(.blue)
+                                        .accessibilityHidden(true)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -76,13 +113,14 @@ public struct UpdatesView: View {
                         }
                     }
                     .disabled(isRefreshing)
+                    .accessibilityLabel(isRefreshing ? "Refreshing updates" : "Refresh updates")
                 }
             }
             .refreshable {
                 await refresh()
             }
             .fullScreenCover(item: $selectedEntry) { entry in
-                ReaderView(manga: entry.manga, chapter: entry.chapter)
+                ReaderChaptersLoader(manga: entry.manga, chapter: entry.chapter)
             }
         }
     }

@@ -22,22 +22,48 @@ public final class DownloadManager {
     }
 
     public func chapterDirectory(sourceId: String, mangaId: String, chapterId: String) -> URL {
+        let hashed = hashedChapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
+        let legacy = legacyChapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: hashed.appendingPathComponent("pages.json").path) { return hashed }
+        if fm.fileExists(atPath: legacy.appendingPathComponent("pages.json").path) { return legacy }
+        if fm.fileExists(atPath: hashed.path) { return hashed }
+        if fm.fileExists(atPath: legacy.path) { return legacy }
+        return hashed
+    }
+
+    private func hashedChapterDirectory(sourceId: String, mangaId: String, chapterId: String) -> URL {
         downloadsRoot
             .appendingPathComponent(sanitize(sourceId), isDirectory: true)
             .appendingPathComponent(sanitize(mangaId), isDirectory: true)
             .appendingPathComponent(sanitize(chapterId), isDirectory: true)
     }
 
+    private func legacyChapterDirectory(sourceId: String, mangaId: String, chapterId: String) -> URL {
+        downloadsRoot
+            .appendingPathComponent(legacySanitize(sourceId), isDirectory: true)
+            .appendingPathComponent(legacySanitize(mangaId), isDirectory: true)
+            .appendingPathComponent(legacySanitize(chapterId), isDirectory: true)
+    }
+
     public func isChapterDownloaded(sourceId: String, mangaId: String, chapterId: String) -> Bool {
-        let dir = chapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
-        let manifest = dir.appendingPathComponent("pages.json")
-        return FileManager.default.fileExists(atPath: manifest.path)
+        let fm = FileManager.default
+        let hashedManifest = hashedChapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
+            .appendingPathComponent("pages.json")
+        if fm.fileExists(atPath: hashedManifest.path) { return true }
+        let legacyManifest = legacyChapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
+            .appendingPathComponent("pages.json")
+        return fm.fileExists(atPath: legacyManifest.path)
     }
 
     public func localPageURL(sourceId: String, mangaId: String, chapterId: String, index: Int) -> URL? {
-        let dir = chapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
-        let file = dir.appendingPathComponent("\(index).img")
-        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+        let fm = FileManager.default
+        let hashedFile = hashedChapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
+            .appendingPathComponent("\(index).img")
+        if fm.fileExists(atPath: hashedFile.path) { return hashedFile }
+        let legacyFile = legacyChapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
+            .appendingPathComponent("\(index).img")
+        return fm.fileExists(atPath: legacyFile.path) ? legacyFile : nil
     }
 
     public func enqueue(mangaTitle: String, chapters: [Chapter]) {
@@ -87,14 +113,27 @@ public final class DownloadManager {
     public func deleteDownloadedChapter(sourceId: String, mangaId: String, chapterId: String) {
         let key = "\(sourceId)::\(chapterId)"
         cancelDownload(id: key)
-        let dir = chapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
-        try? FileManager.default.removeItem(at: dir)
+        let hashed = hashedChapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
+        let legacy = legacyChapterDirectory(sourceId: sourceId, mangaId: mangaId, chapterId: chapterId)
+        try? FileManager.default.removeItem(at: hashed)
+        if legacy.path != hashed.path {
+            try? FileManager.default.removeItem(at: legacy)
+        }
     }
 
     public func hasAnyDownloadedChapter(sourceId: String, mangaId: String) -> Bool {
-        let mangaDir = downloadsRoot
+        let hashedMangaDir = downloadsRoot
             .appendingPathComponent(sanitize(sourceId), isDirectory: true)
             .appendingPathComponent(sanitize(mangaId), isDirectory: true)
+        if hasDownloadedChapter(inMangaDirectory: hashedMangaDir) { return true }
+        let legacyMangaDir = downloadsRoot
+            .appendingPathComponent(legacySanitize(sourceId), isDirectory: true)
+            .appendingPathComponent(legacySanitize(mangaId), isDirectory: true)
+        guard legacyMangaDir.path != hashedMangaDir.path else { return false }
+        return hasDownloadedChapter(inMangaDirectory: legacyMangaDir)
+    }
+
+    private func hasDownloadedChapter(inMangaDirectory mangaDir: URL) -> Bool {
         guard let subdirs = try? FileManager.default.contentsOfDirectory(atPath: mangaDir.path) else {
             return false
         }
@@ -126,10 +165,16 @@ public final class DownloadManager {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
             updateCounts(id: key, downloaded: 0, total: pages.count)
+            var downloadedPages: [MangaPage] = []
+            downloadedPages.reserveCapacity(pages.count)
 
-            for (idx, page) in pages.enumerated() {
+            for page in pages {
                 if Task.isCancelled { return }
-                guard let url = URL(string: page.imageURL) else { continue }
+                guard let url = URL(string: page.imageURL),
+                      let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https" else {
+                    continue
+                }
                 var req = URLRequest(url: url)
                 req.setValue(WebViewSolver.defaultUserAgent, forHTTPHeaderField: "User-Agent")
                 page.headers?.forEach { req.setValue($1, forHTTPHeaderField: $0) }
@@ -143,11 +188,16 @@ public final class DownloadManager {
                 }
                 let dest = dir.appendingPathComponent("\(page.index).img")
                 try data.write(to: dest, options: .atomic)
-                updateCounts(id: key, downloaded: idx + 1, total: pages.count)
+                downloadedPages.append(page)
+                updateCounts(id: key, downloaded: downloadedPages.count, total: pages.count)
             }
 
-            let manifestData = try JSONEncoder().encode(pages)
+            guard !downloadedPages.isEmpty else {
+                throw URLError(.badURL)
+            }
+            let manifestData = try JSONEncoder().encode(downloadedPages)
             try manifestData.write(to: dir.appendingPathComponent("pages.json"), options: .atomic)
+            updateCounts(id: key, downloaded: downloadedPages.count, total: downloadedPages.count)
             updateStatus(id: key, status: .completed)
         } catch {
             updateStatus(id: key, status: .failed)
@@ -173,5 +223,10 @@ public final class DownloadManager {
         // Stable SHA-256 prefix avoids 255-char filename limits and URL collisions
         let digest = SHA256.hash(data: Data(value.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
         return digest
+    }
+
+    private func legacySanitize(_ value: String) -> String {
+        let cleaned = value.replacingOccurrences(of: "[^a-zA-Z0-9._-]", with: "_", options: .regularExpression)
+        return (cleaned.isEmpty || cleaned == "." || cleaned == "..") ? "_" : cleaned
     }
 }

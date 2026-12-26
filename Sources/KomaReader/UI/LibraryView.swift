@@ -15,6 +15,7 @@ public struct LibraryView: View {
     @State private var showDownloadedOnly = false
     @State private var showManageCategories = false
     @Namespace private var categoryNamespace
+    @Environment(\.displayScale) private var displayScale
 
     private let columns = [
         GridItem(.adaptive(minimum: 110, maximum: 150), spacing: 14)
@@ -53,6 +54,12 @@ public struct LibraryView: View {
 
     public var body: some View {
         @Bindable var bindableStore = store
+        let items = filteredLibrary
+        let categoryCounts: [String: Int] = store.library.reduce(into: [:]) { counts, manga in
+            for catId in manga.categories {
+                counts[catId, default: 0] += 1
+            }
+        }
 
         NavigationStack {
             VStack(spacing: 0) {
@@ -69,7 +76,7 @@ public struct LibraryView: View {
                                 }
                             }
                             ForEach(store.categories) { cat in
-                                let count = store.library.filter { $0.categories.contains(cat.id) }.count
+                                let count = categoryCounts[cat.id] ?? 0
                                 CategoryChip(
                                     title: "\(cat.name) (\(count))",
                                     isSelected: selectedCategoryId == cat.id,
@@ -86,13 +93,17 @@ public struct LibraryView: View {
                                 }
                             } label: {
                                 Label("Downloaded", systemImage: showDownloadedOnly ? "arrow.down.circle.fill" : "arrow.down.circle")
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
                                     .background(showDownloadedOnly ? Color.green : Color.secondary.opacity(0.15), in: Capsule())
-                                    .foregroundStyle(showDownloadedOnly ? .white : .primary)
+                                    .foregroundStyle(showDownloadedOnly ? Color.black : Color.primary)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(showDownloadedOnly ? .isSelected : [])
                         }
                         .padding(.horizontal)
                         .padding(.vertical, 8)
@@ -105,7 +116,7 @@ public struct LibraryView: View {
                         systemImage: "book.closed",
                         description: Text("Browse built-in sources or import your Tachimanga/Suwayomi backup in More → Backup & Restore.")
                     )
-                } else if filteredLibrary.isEmpty {
+                } else if items.isEmpty {
                     ContentUnavailableView(
                         "No Matches",
                         systemImage: "magnifyingglass",
@@ -115,7 +126,7 @@ public struct LibraryView: View {
                     ScrollView {
                         if isGridView {
                             LazyVGrid(columns: columns, spacing: 16) {
-                                ForEach(filteredLibrary) { manga in
+                                ForEach(items) { manga in
                                     NavigationLink(value: manga) {
                                         MangaCard(manga: manga, unreadCount: store.unreadCounts[manga.compositeKey])
                                     }
@@ -133,14 +144,19 @@ public struct LibraryView: View {
                                     }
                                 }
                             }
-                            .animation(.spring(response: 0.38, dampingFraction: 0.82), value: filteredLibrary.map(\.compositeKey))
+                            .animation(.spring(response: 0.38, dampingFraction: 0.82), value: items.map(\.compositeKey))
                             .padding()
                         } else {
                             LazyVStack(spacing: 10) {
-                                ForEach(filteredLibrary) { manga in
+                                ForEach(items) { manga in
                                     NavigationLink(value: manga) {
                                         HStack(spacing: 12) {
-                                            AuthenticatedImage(urlString: manga.coverURL, sourceId: manga.sourceId, fallbackTitle: manga.title)
+                                            AuthenticatedImage(
+                                                urlString: manga.coverURL,
+                                                sourceId: manga.sourceId,
+                                                fallbackTitle: manga.title,
+                                                maxPixelSize: max(1, Int(74 * displayScale))
+                                            )
                                                 .frame(width: 52, height: 74)
                                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                             VStack(alignment: .leading, spacing: 4) {
@@ -149,14 +165,14 @@ public struct LibraryView: View {
                                                     .lineLimit(2)
                                                 if let status = manga.status {
                                                     Text(status.capitalized)
-                                                        .font(.caption2)
+                                                        .font(.caption)
                                                         .foregroundStyle(.secondary)
                                                 }
                                             }
                                             Spacer()
                                             if let unread = store.unreadCounts[manga.compositeKey], unread > 0 {
                                                 Text("\(unread)")
-                                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                                    .font(.caption.weight(.bold).monospacedDigit())
                                                     .padding(.horizontal, 7)
                                                     .padding(.vertical, 3)
                                                     .background(.blue, in: Capsule())
@@ -175,19 +191,23 @@ public struct LibraryView: View {
                         if let removed = lastRemovedManga {
                             HStack(spacing: 12) {
                                 Text("Removed \"\(removed.title)\"")
-                                    .font(.caption.weight(.medium))
+                                    .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
                                 Spacer()
-                                Button("Undo") {
+                                Button {
                                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                                         store.toggleLibrary(removed)
                                         lastRemovedManga = nil
                                     }
+                                } label: {
+                                    Text("Undo")
+                                        .font(.subheadline.weight(.bold))
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
-                                .font(.caption.weight(.bold))
                             }
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, 6)
                             .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
                             .shadow(radius: 8)
                             .padding()
@@ -325,8 +345,11 @@ private struct ManageCategoriesSheet: View {
                             } label: {
                                 Image(systemName: "pencil")
                                     .foregroundStyle(.blue)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Rename \(cat.name)")
                         }
                     }
                     .onMove { source, destination in
@@ -371,9 +394,10 @@ private struct CategoryChip: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
                 .background {
                     if isSelected {
                         Capsule()
@@ -384,15 +408,19 @@ private struct CategoryChip: View {
                             .fill(Color.secondary.opacity(0.15))
                     }
                 }
-                .foregroundStyle(isSelected ? .white : .primary)
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
 public struct MangaCard: View {
     public let manga: Manga
     public let unreadCount: Int?
+    @Environment(\.displayScale) private var displayScale
 
     public init(manga: Manga, unreadCount: Int? = nil) {
         self.manga = manga
@@ -410,7 +438,8 @@ public struct MangaCard: View {
                             AuthenticatedImage(
                                 urlString: manga.coverURL,
                                 sourceId: manga.sourceId,
-                                fallbackTitle: manga.title
+                                fallbackTitle: manga.title,
+                                maxPixelSize: max(1, Int(max(geo.size.width, geo.size.height) * displayScale))
                             )
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
@@ -425,9 +454,9 @@ public struct MangaCard: View {
 
                 if let unreadCount, unreadCount > 0 {
                     Text("\(unreadCount)")
-                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .font(.caption.weight(.bold).monospacedDigit())
                         .contentTransition(.numericText())
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(.blue, in: Capsule())
                         .foregroundStyle(.white)
@@ -438,10 +467,14 @@ public struct MangaCard: View {
             }
 
             Text(manga.title)
-                .font(.caption.weight(.medium))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(manga.title)
+        .accessibilityValue((unreadCount ?? 0) > 0 ? "\(unreadCount ?? 0) unread" : "")
     }
 
     private var localOrRemoteURL: URL? {

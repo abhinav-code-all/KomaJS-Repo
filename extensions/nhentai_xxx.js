@@ -149,6 +149,32 @@
         return u.startsWith("/") ? BASE + u : BASE + "/" + u;
     }
 
+    function stripTagCount(raw) {
+        return String(raw == null ? "" : raw)
+            .replace(/\s*\(\s*[\d,.]+\s*[kKmM]?\s*\)\s*$/, "")
+            .replace(/\s+[\d,.]+\s*[kKmM]\s*$/i, "")
+            .replace(/\s+\d{1,3}(?:,\d{3})+\s*$/, "")
+            .trim();
+    }
+
+    function toList(value) {
+        if (Array.isArray(value)) return value.map(v => String(v == null ? "" : v).trim()).filter(Boolean);
+        if (typeof value === "string") return value.split(",").map(v => v.trim()).filter(Boolean);
+        return [];
+    }
+
+    function parseTagCount(raw) {
+        const s = String(raw == null ? "" : raw).trim().replace(/,/g, "");
+        const m = s.match(/^([\d.]+)\s*([kKmM]?)$/);
+        if (!m) return null;
+        let n = parseFloat(m[1]);
+        if (isNaN(n)) return null;
+        const suffix = m[2].toLowerCase();
+        if (suffix === "k") n *= 1000;
+        else if (suffix === "m") n *= 1000000;
+        return Math.round(n);
+    }
+
     function pickRealSrc(img) {
         if (!img || !img.attrs) return null;
         const c = [img.attrs["data-src"], img.attrs["data-original"], img.attrs.src];
@@ -202,52 +228,91 @@
                 else parts.push(`category:"${t.toLowerCase()}"`);
             }
         }
-        if (f.tags && f.tags.trim()) {
-            for (const tok of f.tags.split(",")) {
-                const s = tok.trim();
-                if (s) parts.push(s.includes(":") ? s : `tag:"${s.toLowerCase()}"`);
-            }
+        for (const raw of toList(f.tags)) {
+            const negated = raw.startsWith("-");
+            const s = raw.replace(/^-+/, "").trim();
+            if (!s) continue;
+            const clause = s.includes(":") ? s : `tag:"${s.toLowerCase()}"`;
+            parts.push(negated ? `-${clause}` : clause);
         }
-        if (f.excludeTags && f.excludeTags.trim()) {
-            for (const tok of f.excludeTags.split(",")) {
-                const s = tok.trim().replace(/^-+/, "");
-                if (s) parts.push(s.includes(":") ? `-${s}` : `-tag:"${s.toLowerCase()}"`);
-            }
+        for (const raw of toList(f.excludeTags)) {
+            const s = raw.trim().replace(/^-+/, "");
+            if (s) parts.push(s.includes(":") ? `-${s}` : `-tag:"${s.toLowerCase()}"`);
         }
-        if (f.artist && f.artist.trim()) {
-            for (const a of f.artist.split(",")) {
-                const s = a.trim().toLowerCase().replace(/^"|"$/g, "");
-                if (s) parts.push(`artist:"${s}"`);
-            }
+        for (const raw of toList(f.artist)) {
+            const s = raw.trim().toLowerCase().replace(/^"|"$/g, "");
+            if (s) parts.push(`artist:"${s}"`);
         }
-        if (f.group && f.group.trim()) {
-            for (const gr of f.group.split(",")) {
-                const s = gr.trim().toLowerCase().replace(/^"|"$/g, "");
-                if (s) parts.push(`group:"${s}"`);
-            }
+        for (const raw of toList(f.group)) {
+            const s = raw.trim().toLowerCase().replace(/^"|"$/g, "");
+            if (s) parts.push(`group:"${s}"`);
         }
-        if (Array.isArray(f.genres)) {
-            for (const g of f.genres) parts.push(`tag:"${g.toLowerCase()}"`);
+        for (const raw of toList(f.genres)) {
+            const s = raw.trim().toLowerCase();
+            if (s) parts.push(`tag:"${s}"`);
+        }
+        for (const raw of toList(f.themes)) {
+            const s = raw.trim().toLowerCase();
+            if (s) parts.push(`tag:"${s}"`);
+        }
+        for (const raw of toList(f.excludedGenres)) {
+            const s = raw.trim().toLowerCase();
+            if (s) parts.push(`-tag:"${s}"`);
+        }
+        for (const raw of toList(f.excludedThemes)) {
+            const s = raw.trim().toLowerCase();
+            if (s) parts.push(`-tag:"${s}"`);
+        }
+        for (const raw of toList(f.parodies)) {
+            const name = raw.trim().toLowerCase().replace(/"/g, '\\"');
+            if (name) parts.push(`parody:"${name}"`);
+        }
+        for (const raw of toList(f.excludedParodies)) {
+            const name = raw.trim().toLowerCase().replace(/"/g, '\\"');
+            if (name) parts.push(`-parody:"${name}"`);
         }
         return parts.join(" ").trim() || "english";
     }
 
     function fetchTagDirectory(page) {
-        const url = `${BASE}/tags/popular/?page=${page || 1}`;
-        const html = httpGet(url, HEADERS);
-        const els = JSON.parse(htmlSelect(html, "a[href*='/tag/'] span.name, a[href*='/tag/']") || "[]");
-        const tags = Array.from(new Set(els.map(e => (e.text || "").replace(/\s*(?:\(\s*[\d,.]+\s*[kKmM]?\s*\)|[\d,.]+\s*[kKmM]?)\s*$/, "").trim()).filter(t => t.length > 1 && t.length < 40)));
-        return JSON.stringify(tags);
+        const url = `${BASE}/parodies/popular/?page=${page || 1}`;
+        let html = httpGet(url, HEADERS);
+        let cards = JSON.parse(htmlSelect(html, "div.tags_box div.thumb, div.tags_thumbs div.thumb") || "[]");
+        if (cards.length === 0) {
+            html = webViewGet(url);
+            cards = JSON.parse(htmlSelect(html, "div.tags_box div.thumb, div.tags_thumbs div.thumb") || "[]");
+        }
+        const entries = [];
+        for (const card of cards) {
+            const caps = JSON.parse(htmlSelect(card.html, "div.caption") || "[]");
+            const counts = JSON.parse(htmlSelect(card.html, "span.c_num, span.tag_count") || "[]");
+            const name = stripTagCount(caps.length > 0 ? caps[0].text : "");
+            if (!name) continue;
+            const count = counts.length > 0 ? parseTagCount(counts[0].text) : null;
+            entries.push({ name: name, count: count });
+            if (count !== null && count <= 10) break;
+        }
+        return JSON.stringify(entries);
     }
 
     function getPopular(page) { return fetchCards(`${BASE}/search/?q=english&sort=popular&page=${page}`); }
     function getLatest(page) { return fetchCards(`${BASE}/search/?q=english&sort=date&page=${page}`); }
 
+    function mapSort(f) {
+        const sort = String((f && f.sort) || "Popular").trim().toLowerCase();
+        if (sort === "latest") return "date";
+        const win = String((f && f.popularWindow) || "All-Time").trim().toLowerCase();
+        if (win === "today") return "popular-today";
+        if (win === "week") return "popular-week";
+        if (win === "month") return "popular-month";
+        return "popular";
+    }
+
     function getFiltered(filtersJSON, page) {
         const f = JSON.parse(filtersJSON || "{}");
         const q = buildQuery("", f);
         // nhentai.xxx v2 API: Popular uses "popular", Latest uses "date"
-        const sort = f.sort === "Latest" ? "date" : "popular";
+        const sort = mapSort(f);
         return fetchCards(`${BASE}/search/?q=${encodeURIComponent(q)}&sort=${sort}&page=${page}`);
     }
 
@@ -256,6 +321,29 @@
         const q = buildQuery(query, f);
         const sortParam = f.sort === "Latest" ? "" : "&sort=popular";
         return fetchCards(`${BASE}/search/?q=${encodeURIComponent(q)}${sortParam}&page=${page}`);
+    }
+
+    function extractParodies(html) {
+        const out = [];
+        const sections = JSON.parse(htmlSelect(html, "li.tags, li.parodies") || "[]");
+        for (const sec of sections) {
+            const labels = JSON.parse(htmlSelect(sec.html, "span.text") || "[]");
+            if (!labels.some(l => /^parodies$/i.test((l.text || "").trim()))) continue;
+            const nameEls = JSON.parse(htmlSelect(sec.html, "span.tag_name") || "[]");
+            for (const n of nameEls) {
+                const name = stripTagCount(n.text || "").split("|")[0].trim();
+                if (name) out.push(name);
+            }
+        }
+        if (out.length === 0) {
+            const anchors = JSON.parse(htmlSelect(html, "a[href*='/parody/']") || "[]");
+            for (const a of anchors) {
+                const nameEls = JSON.parse(htmlSelect(a.html || "", "span.tag_name") || "[]");
+                const name = stripTagCount(nameEls.length > 0 ? nameEls[0].text : a.text).split("|")[0].trim();
+                if (name) out.push(name);
+            }
+        }
+        return Array.from(new Set(out));
     }
 
     function getMangaDetails(id) {
@@ -267,15 +355,26 @@
             titles = JSON.parse(htmlSelect(html, "h1, div.info h1") || "[]");
         }
         const covers = JSON.parse(htmlSelect(html, "div.cover img, div.left_cover img") || "[]");
-        const tags = JSON.parse(htmlSelect(html, "a[href*='/tag/'] span.tag_name, a[href*='/tag/']") || "[]");
+        const tagEls = JSON.parse(htmlSelect(html, "a[href*='/tag/'] span.tag_name, a[href*='/tag/']") || "[]");
+        const artistEls = JSON.parse(htmlSelect(html, "a[href*='/artist/'] span.tag_name, a[href*='/artist/']") || "[]");
+        const groupEls = JSON.parse(htmlSelect(html, "a[href*='/group/'] span.tag_name, a[href*='/group/']") || "[]");
+        const cleanTag = el => stripTagCount(el && el.text).split("|")[0].trim();
+        const uniqueClean = els => Array.from(new Set(els.map(cleanTag).filter(Boolean)));
+        const tags = uniqueClean(tagEls);
+        const artists = uniqueClean(artistEls);
+        const groups = uniqueClean(groupEls);
         return JSON.stringify({
             id: url,
             title: titles.length > 0 ? titles[0].text.trim() : "Gallery",
             coverURL: covers.length > 0 ? pickRealSrc(covers[0]) : null,
-            author: null,
+            author: artists.length > 0 ? artists[0] : null,
+            artists: artists,
+            groups: groups,
             status: "completed",
             summary: "",
-            genres: Array.from(new Set(tags.map(t => t.text.trim()).filter(Boolean)))
+            genres: tags,
+            tags: tags,
+            parodies: extractParodies(html)
         });
     }
 

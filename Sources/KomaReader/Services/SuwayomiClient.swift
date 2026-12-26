@@ -15,7 +15,7 @@ public final class SuwayomiClient {
         didSet { UserDefaults.standard.set(username, forKey: "koma.suwayomi.user") }
     }
     public var password: String {
-        didSet { UserDefaults.standard.set(password, forKey: "koma.suwayomi.pass") }
+        didSet { KeychainStore.setSecret(password, forKey: "koma.suwayomi.pass") }
     }
 
     public var isConnected: Bool = false
@@ -52,7 +52,7 @@ public final class SuwayomiClient {
     private init() {
         self.serverURL = UserDefaults.standard.string(forKey: "koma.suwayomi.url") ?? ""
         self.username = UserDefaults.standard.string(forKey: "koma.suwayomi.user") ?? ""
-        self.password = UserDefaults.standard.string(forKey: "koma.suwayomi.pass") ?? ""
+        self.password = KeychainStore.migratedString(forKey: "koma.suwayomi.pass")
 
         let config = URLSessionConfiguration.default
         config.httpCookieAcceptPolicy = .always
@@ -391,6 +391,11 @@ public final class SuwayomiClient {
     private func executeGraphQL(query: String, variables: [String: Any]? = nil) async throws -> [String: Any] {
         guard isConfigured, let endpoint = URL(string: "\(normalizedBaseURL)/api/graphql") else {
             throw NSError(domain: "SuwayomiClient", code: 400, userInfo: [NSLocalizedDescriptionKey: "Suwayomi server URL is not configured."])
+        }
+        guard NetworkSecurity.isSecureRemoteURL(endpoint) else {
+            throw NSError(domain: "SuwayomiClient", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Suwayomi server URL must use HTTPS (HTTP is allowed only for local/LAN servers)."
+            ])
         }
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
